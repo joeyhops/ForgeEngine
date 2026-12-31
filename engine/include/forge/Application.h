@@ -1,4 +1,5 @@
 #pragma once
+#include <bitset>
 #include <memory>
 struct GLFWwindow;
 
@@ -39,7 +40,7 @@ public:
 
   // Input polling helpers
   bool isKeyDown(int glfwKey) const;
-  bool isKeyPressed(int glfwKey); // True only on first frame of press
+  bool isKeyPressed(int glfwKey) const; // True only on first frame of press
 
 protected:
   // Override these in actual game
@@ -52,6 +53,7 @@ protected:
 private:
   void initWindow();
   void initSystems();
+  void snapshotKeys();
   void shutdownSystems();
 
   int m_frameCount = 0;
@@ -60,9 +62,13 @@ private:
   float m_totalTime = 0.0f;
   bool m_running = false;
 
-  // Prev key states for isKeyPressed
+  // Key states, sampled once per frame so any number of callers see the same edge
   static constexpr int KEY_COUNT = 512;
-  int m_prevKeyStates[KEY_COUNT] = {};
+  std::bitset<KEY_COUNT> m_currKeys;
+  std::bitset<KEY_COUNT> m_prevKeys;
+
+  static constexpr float k_minFrameDt = 0.0001f;
+  static constexpr float k_maxFrameDt = 0.1f;
 
   //Engine Systems - Owned here, accessed via getters
   std::unique_ptr<PhysicsWorld> m_physics;

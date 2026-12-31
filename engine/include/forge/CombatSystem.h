@@ -22,6 +22,7 @@ struct HitContext {
   bool inReceptiveWindow = false;
   ReceptiveHitWindowType receptiveType = ReceptiveHitWindowType::None;
   float facingAngle = 0.0f; // attacker fwd -> defender
+  float defenderFacingAngle = 0.0f; // defender fwd -> attacker, 0 = looking straight at them
   HitFlags flags;
 };
 

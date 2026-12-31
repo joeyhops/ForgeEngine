@@ -1,13 +1,17 @@
 Log.info("Player combat script loaded")
 
+-- input.attackLight / attackHeavy stay true for a moment after the press (InputBuffer).
+-- Set one to false when it has been used, so that one press makes one swing
 function onCombatUpdate(dt, input)
   if not playerCombat:isAlive() then return end
 
   if input.attackLight then
     if playerCombat:isInComboWindow() then
       playerCombat:bufferCombo(playerCombat:getComboWindowAction())
+      input.attackLight = false
     elseif not playerCombat:isAttacking() then
       if playerCombat:tryAttack(playerCombat:getAttackData("r1")) then
+        input.attackLight = false
         local wep = playerEquipment:getEquipped(EquipSlot.RIGHT)
         Log.info("R1 Swing! [" .. (wep ~= "" and wep or "bare hand") .. "]")
       end
@@ -16,6 +20,7 @@ function onCombatUpdate(dt, input)
 
   if input.attackHeavy and not playerCombat:isAttacking() and not playerCombat:isInComboWindow() then
     if playerCombat:tryAttack(playerCombat:getAttackData("r2")) then
+      input.attackHeavy = false
       local wep = playerEquipment:getEquipped(EquipSlot.RIGHT)
       Log.info("R2 Heavy! [" .. (wep ~= "" and wep or "bare hand") .. "]")
     end

@@ -100,7 +100,7 @@ void TaeEditorApp::onUpdate(float dt) {
   if (m_playing && m_clip) {
     m_scrubTime += dt;
     if (m_scrubTime >= m_clip->duration) {
-      m_scrubTime = std::fmodf(m_scrubTime, m_clip->duration); 
+      m_scrubTime = fmodf(m_scrubTime, m_clip->duration); 
     }
     m_animator.scrubTo(m_scrubTime);
   }
@@ -534,8 +534,13 @@ void TaeEditorApp::saveToSidecar() {
   m_clip->syncTrack.rehash();
 
   std::string absPath = forge::AssetManager::resolvePath(m_sidecarPath);
+  // First save next to a new clip: the tae/ folder does not exist yet
+  std::error_code ec;
+  fs::create_directories(fs::path(absPath).parent_path(), ec);
+  if (ec) LOG_ERROR("[TaeEditor] Cannot create folder for '{}': {}", absPath, ec.message());
+
+  // save() logs success or failure itself
   forge::TAESerialization::save(absPath, *m_clip);
-  LOG_INFO("[TaeEditor] Saved: {}", absPath);
 }
  
 std::string TaeEditorApp::toSidecarPath(const std::string& clipRelPath) const {

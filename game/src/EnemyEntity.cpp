@@ -53,6 +53,25 @@ void EnemyEntity::setup(forge::PhysicsWorld& physics,
 
   ai = std::make_unique<forge::AIComponent>("enemy", *transform, *this->combat);
 
+  ai->onPlayerDetected = [&lua]() { lua.callFunction("onPlayerDetected"); };
+  ai->onPlayerLost = [&lua]() { lua.callFunction("onPlayerLost"); };
+  ai->onChooseAttack = [&lua]() -> std::string {
+    sol::protected_function fn = lua.get()["onChooseAttack"];
+    if (!fn.valid()) return "r1";
+
+    sol::protected_function_result res = fn();
+    if (!res.valid()) {
+      sol::error err = res;
+      LOG_ERROR("[Enemy] onChooseAttack error: {}", err.what());
+      return "r1";
+    }
+    if (res.get_type() != sol::type::string) {
+      LOG_ERROR("[Enemy] onChooseAttack must return an attack name");
+      return "r1";
+    }
+    return res.get<std::string>();
+  };
+
   equipment = std::make_unique<EquipmentComponent>("enemy");
   equipment->setAnimator(animator.get());
 
@@ -91,9 +110,10 @@ void EnemyEntity::setup(forge::PhysicsWorld& physics,
 
 void EnemyEntity::teardown() {}
 
-void EnemyEntity::reset() {
+void EnemyEntity::reset(forge::LuaState& lua) {
   if (!combat || !controller || !ai) return;
   combat->revive();
-  controller->warp(spawnPos);
+  controller->warpAndSettle(spawnPos);
   ai->reset();
+  lua.callFunction("onEnemyReset"); // script-side state such as the enrage flag
 }

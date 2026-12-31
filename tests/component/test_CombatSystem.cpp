@@ -145,7 +145,7 @@ TEST_CASE("CombatSystem Lua parry_success deals no damage",
 
 // Both resolution branches test "parry_success", deflect falls through to full damage
 TEST_CASE("CombatSystem Lua deflect_success deals no damage",
-          "[component][combat][lua][!shouldfail][bug:C1]") {
+          "[component][combat][lua][bug:C1]") {
   CombatRig rig;
   LuaState lua;
   rig.useLua(lua, R"lua(
@@ -157,7 +157,7 @@ TEST_CASE("CombatSystem Lua deflect_success deals no damage",
 
 // applyResolution copies ctx.hit and never reads result.damage
 TEST_CASE("CombatSystem applies the damage Lua returns",
-          "[component][combat][lua][!shouldfail][bug:C2]") {
+          "[component][combat][lua][bug:C2]") {
   CombatRig rig;
   LuaState lua;
   rig.useLua(lua, R"lua(
@@ -208,7 +208,7 @@ TEST_CASE("CombatSystem passes the documented fields to onHitResolution",
 
 // combatStateName() returns "idle" for Idle but capitalised names for every other state
 TEST_CASE("CombatSystem state names in the Lua context match CombatComponent::getStateName",
-          "[component][combat][lua][contract][!shouldfail][bug:N8]") {
+          "[component][combat][lua][contract][bug:N8]") {
   CombatRig rig;
   LuaState lua;
   rig.useLua(lua, R"lua(
@@ -216,4 +216,52 @@ TEST_CASE("CombatSystem state names in the Lua context match CombatComponent::ge
   )lua");
   rig.step();
   CHECK(lua.get()["seenState"].get<std::string>() == rig.defender.getStateName());
+}
+
+TEST_CASE("CombatSystem falls back to a plain hit when onHitResolution returns no table",
+          "[component][combat][lua][bug:C2]") {
+  CombatRig rig;
+  LuaState lua;
+  rig.useLua(lua, "function onHitResolution(ctx) end");
+  rig.step();
+  CHECK(rig.defender.getHp() == 1000.0f - kBaseDamage);
+  CHECK(LogCapture::contains(spdlog::level::err, "must return a table"));
+}
+
+TEST_CASE("CombatSystem swing that starts inside i-frames can still connect after they end",
+          "[component][combat][iframe][bug:G2]") {
+  CombatRig rig;
+  int hits = 0;
+  EventBus::subscribe<EntityHitEvent>([&](const EntityHitEvent&) { ++hits; });
+  rig.defenderAnim.setPreviewClip(
+    ClipBuilder("roll").duration(1.0f).window(AnimEventType::IFrame, 0.0f, 0.1f).build(), false);
+  for (int i = 0; i < 5; ++i) rig.step(); // 5/60 s = 0.083 s
+  CHECK(hits == 0);
+  CHECK(rig.defender.getHp() == 1000.0f);
+  CHECK_FALSE(rig.attacker.getHitFlash());
+  for (int i = 0; i < 3; ++i) rig.step();
+  CHECK(hits == 1);
+}
+
+TEST_CASE("CombatSystem a hit that ignores the guard deals full damage to a guarding defender",
+          "[component][combat][lua][guard]") {
+  CombatRig rig;
+  LuaState lua;
+  SECTION("guard: chip damage") {
+    rig.useLua(lua, "function onHitResolution(ctx) return { type = 'guard', damage = ctx.damage } end");
+    REQUIRE(rig.defender.tryGuard());
+    rig.step();
+    CHECK_THAT(rig.defender.getHp(), WithinAbs(1000.0f - kBaseDamage * 0.1f, 1e-3));
+  }
+  SECTION("hit: full damage") {
+    rig.useLua(lua, "function onHitResolution(ctx) return { type = 'hit', damage = ctx.damage } end");
+    REQUIRE(rig.defender.tryGuard());
+    rig.step();
+    CHECK(rig.defender.getHp() == 1000.0f - kBaseDamage);
+  }
+  SECTION("no script: a guarding defender still guards") {
+    REQUIRE(rig.defender.tryGuard());
+    rig.step();
+    CHECK_THAT(rig.defender.getHp(), WithinAbs(1000.0f - kBaseDamage * 0.1f, 1e-3));
+  }
 }

@@ -350,7 +350,7 @@ void TaeEditorUI::drawModelLoadDialog() {
 
   if ((load || enter) && m_modelPathBuff[0] != '\0') {
     m_app.loadModel(m_modelPathBuff);
-    m_app.setStartupChar(m_charPathBuff);
+    m_app.setStartupChar(m_modelPathBuff);
     m_showModelLoadDialog = false;
   }
 
@@ -1376,7 +1376,7 @@ void TaeEditorUI::drawEventList() {
                     ev.capsules.size() == 1 ? "" : "s");
         ImGui::SameLine();
         if (ImGui::SmallButton("Edit##capsules")) {
-          m_editingCapsuleEventIdx = selIdx;
+          m_editingCapsuleEventIdx = i;
           ImGui::OpenPopup("CapsuleSegments");
         }
 

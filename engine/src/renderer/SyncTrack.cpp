@@ -42,7 +42,8 @@ float SyncTrack::PercentageToSyncPos(float pct) const {
 
 float SyncTrack::SyncPosToPercentage(float syncPos) const {
   const int n = count();
-  if (n <= 1) return syncPos;
+  if (n == 0) return syncPos;
+  if (n == 1) return syncPos - std::floor(syncPos); // one segment: the fraction is the percentage
 
   // decompose into segment index (mod n) and fraction through it
   float segF = std::floor(syncPos);

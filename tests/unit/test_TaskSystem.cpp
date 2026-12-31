@@ -52,7 +52,7 @@ TEST_CASE("PosePool tracks acquire and release",
 }
 
 TEST_CASE("PosePool never hands out a buffer that is still in use when exhausted",
-          "[unit][anim][tasks][!shouldfail][bug:A5]") {
+          "[unit][anim][tasks][bug:A5]") {
   PosePool pool(1, 2);
   PoseBuffer* a = pool.Acquire();
   PoseBuffer* b = pool.Acquire();
@@ -62,7 +62,7 @@ TEST_CASE("PosePool never hands out a buffer that is still in use when exhausted
 }
 
 TEST_CASE("PosePool double release does not let two owners share one buffer",
-          "[unit][anim][tasks][!shouldfail][bug:A5]") {
+          "[unit][anim][tasks][bug:A5]") {
   PosePool pool(1, 4);
   PoseBuffer* a = pool.Acquire();
   pool.Release(a);
@@ -137,7 +137,7 @@ TEST_CASE("BlendTask with a missing input passes the other input through",
 // leading to visible "limb shrink" mid-crossfade for rotations, as lerping
 // component-wise for rotations is not a rotation. 
 TEST_CASE("BlendTask blending two rigid transforms yields a rigid transform",
-          "[unit][anim][tasks][!shouldfail][bug:A6]") {
+          "[unit][anim][tasks][bug:A6]") {
   TaskSystem tasks(1, 8);
   const glm::mat4 r90 = glm::rotate(glm::mat4(1.0f), glm::radians(90.0f), glm::vec3(0, 1, 0));
   const TaskIndex a = tasks.RegisterTask<ConstPoseTask>(TaskPhase::PrePhysics, glm::mat4(1.0f));
@@ -170,3 +170,40 @@ TEST_CASE("TaskSystem Reset clears the frame's DAG",
   CHECK(tasks.Execute(0) == nullptr);
 }
 
+
+// Two blends consume the same sample task. The first blend writes into its input, so the
+// second must not be handed that overwritten buffer
+TEST_CASE("BlendTask does not corrupt an input that another blend also uses",
+          "[unit][anim][tasks][bug:A5]") {
+  TaskSystem tasks(1, 8);
+  const TaskIndex shared = tasks.RegisterTask<ConstPoseTask>(TaskPhase::PrePhysics, translation(0, 0, 0));
+  const TaskIndex x = tasks.RegisterTask<ConstPoseTask>(TaskPhase::PrePhysics, translation(8, 0, 0));
+  const TaskIndex y = tasks.RegisterTask<ConstPoseTask>(TaskPhase::PrePhysics, translation(0, 8, 0));
+  const TaskIndex first = tasks.RegisterTask<BlendTask>(TaskPhase::PrePhysics, shared, x, 0.5f);  // (4,0,0)
+  const TaskIndex second = tasks.RegisterTask<BlendTask>(TaskPhase::PrePhysics, y, shared, 0.5f); // (0,4,0)
+  const TaskIndex root = tasks.RegisterTask<BlendTask>(TaskPhase::PrePhysics, first, second, 0.5f);
+
+  PoseBuffer* out = tasks.ExecutePrePhysicsTasks(root);
+  REQUIRE(out != nullptr);
+  CHECK_THAT(out->localTransforms[0][3].x, WithinAbs(2.0, 1e-5));
+  CHECK_THAT(out->localTransforms[0][3].y, WithinAbs(2.0, 1e-5));
+  tasks.Pool().Release(out);
+  CHECK(tasks.Pool().InUse() == 0);
+}
+
+TEST_CASE("BlendTask keeps scale and mirroring intact while rotating",
+          "[unit][anim][tasks][bug:A6]") {
+  TaskSystem tasks(1, 8);
+  const glm::mat4 s = glm::scale(glm::mat4(1.0f), glm::vec3(-0.01f, 0.01f, 0.01f));
+  const glm::mat4 r = glm::rotate(glm::mat4(1.0f), glm::radians(170.0f), glm::vec3(0, 0, 1)) * s;
+  const TaskIndex a = tasks.RegisterTask<ConstPoseTask>(TaskPhase::PrePhysics, s);
+  const TaskIndex b = tasks.RegisterTask<ConstPoseTask>(TaskPhase::PrePhysics, r);
+  const TaskIndex blend = tasks.RegisterTask<BlendTask>(TaskPhase::PrePhysics, a, b, 0.5f);
+  PoseBuffer* out = tasks.ExecutePrePhysicsTasks(blend);
+  REQUIRE(out != nullptr);
+  const glm::mat3 m(out->localTransforms[0]);
+  CHECK_THAT(glm::length(m[0]), WithinAbs(0.01, 1e-5));
+  CHECK_THAT(glm::length(m[1]), WithinAbs(0.01, 1e-5));
+  CHECK(glm::determinant(m) < 0.0f);
+  tasks.Pool().Release(out);
+}

@@ -46,7 +46,7 @@ CombatComponent::CombatComponent(const std::string& ownerName,
 void CombatComponent::writeTriggerForAttack(const std::string& attackName) {
   if (!m_paramTable) return;
   std::string trigger = "attackR1";
-  if (attackName.find("R2") != std::string::npos)
+  if (attackName == "r2" || attackName == "R2")
     trigger = "attackR2";
   m_paramTable->setTrigger(trigger);
   LOG_TRACE("[Combat] {} wrote trigger '{}'", m_ownerName, trigger);
@@ -131,7 +131,10 @@ void CombatComponent::setupFSM() {
   m_fsm.addState(CombatState::Staggered, {
     .onEnter = [this]{
       m_staggerTimer = 2.0f;
-      if (m_paramTable) m_paramTable->setTrigger("hitReaction");
+      if (m_paramTable) {
+        m_paramTable->clearTriggers(); // the interrupted attack or dodge must not come out later
+        m_paramTable->setTrigger("hitReaction");
+      }
       LOG_TRACE("[Combat] {} -> Staggered (poise break)", m_ownerName);
     },
     .onUpdate = [this](float dt){
@@ -165,18 +168,16 @@ void CombatComponent::setupFSM() {
 
 // Update
 void CombatComponent::update(float dt) {
-  if (m_animator) m_events.refresh(m_animator->sampledEvents());
+  // No animator (a unit test, a prop with hp) simply means no events
+  static const SampledEventsBuffer k_noEvents;
+  const SampledEventsBuffer& events = m_animator ? m_animator->sampledEvents() : k_noEvents;
+  m_events.refresh(events);
 
-  // Hitbox: level state. Capsules come from the sampled event itself
-  bool hitboxNow = false;
-  for (const auto& e : m_animator->sampledEvents().FilteredRange(
-        [](const SampledEvent& e){ return e.type == AnimEventType::SpawnHitbox
-                                        && e.weight >= 0.5f
-                                        && HasFlag(e.flags, SampledEvent::Flags::FromActiveBranch); })) {
-    hitboxNow = true;
-    m_localCapsules = e.capsules;
-    break;
-  }
+  // Hitbox: level state. The reader decides whether it is active, the strongest event
+  // supplies the capsules
+  const bool hitboxNow = m_events.activeType(AnimEventType::SpawnHitbox);
+  if (hitboxNow)
+    m_localCapsules = AnimEventReader::strongest(events, AnimEventType::SpawnHitbox)->capsules;
   if (hitboxNow && !m_hitboxActive) m_hitLanded = false; // reset on open edge
   m_hitboxActive = hitboxNow;
   if (!hitboxNow) { m_localCapsules.clear(); m_worldCapsules.clear(); }
@@ -188,13 +189,12 @@ void CombatComponent::update(float dt) {
                         : m_events.active(AnimEventType::DeflectWindow) ? ReceptiveHitWindowType::Deflect
                         : ReceptiveHitWindowType::None;
   m_activeHitPerilous = m_events.active(AnimEventType::PerilousMark);
+  m_invulnerable = m_events.activeType(AnimEventType::IFrame);
 
   // Combo window
-  for (const auto& e : m_animator->sampledEvents().FilteredRange(
-          [](const SampledEvent& e) { return e.type == AnimEventType::ComboWindow && e.weight >= 0.5f; })) {
+  if (m_events.activeType(AnimEventType::ComboWindow)) {
     m_inComboWindow = true;
-    m_comboWindowAction = e.payload;
-    break;
+    m_comboWindowAction = AnimEventReader::strongest(events, AnimEventType::ComboWindow)->payload;
   }
   if (m_events.closedType(AnimEventType::ComboWindow)) {
     if (!m_comboBuffer.empty()) startCombo(m_comboBuffer);
@@ -261,10 +261,15 @@ void CombatComponent::revive() {
   m_inReceptiveWindow = false;
   m_receptiveWindowType = ReceptiveHitWindowType::None;
   m_activeHitPerilous = false;
+  m_invulnerable = false;
+  m_events = {}; // no edges left over from the frame we died on
 
   // Transition FSM then clear the param so graph can respond
   m_fsm.transition(CombatState::Idle);
-  if (m_paramTable) m_paramTable->setBool("isDead", false);
+  if (m_paramTable) {
+    m_paramTable->clearTriggers(); // an attack pressed while dying must not fire on respawn
+    m_paramTable->setBool("isDead", false);
+  }
 
   LOG_INFO("[Combat] {} revived", m_ownerName);
 }
@@ -292,17 +297,25 @@ void CombatComponent::tickAttack(float dt) {
 
 // Hit resolution
 void CombatComponent::applyHit(const HitEvent& hit) {
+  if (m_invulnerable) return;
+  resolveDamage(hit);
+}
+
+void CombatComponent::resolveDamage(const HitEvent& hit) {
   if (!isAlive()) return;
 
   // Guarding - reduce damage, costs stamina
-  if (isGuarding()) {
+  if (isGuarding() && !hit.ignoresGuard) {
     float guardedDamage = hit.damage * 0.1f; // Block 90% of damage
-    m_hp -= guardedDamage;
-    if (!consumeStamina(hit.damage * 0.5f)) {
-      m_fsm.transition(CombatState::GuardBroken);
-    }
-    LOG_INFO("[Combat] {} blocked! ({:.0f} damage taked)", m_ownerName, guardedDamage);
+    m_hp = std::max(0.0f, m_hp - guardedDamage);
+    LOG_INFO("[Combat] {} blocked! ({:.0f} damage taken)", m_ownerName, guardedDamage);
     if (onHit) onHit(hit);
+    if (m_hp <= 0.0f) {
+      m_fsm.transition(CombatState::Dead);
+      return;
+    }
+    if (!consumeStamina(hit.damage * 0.5f))
+      m_fsm.transition(CombatState::GuardBroken);
     return;
   }
 

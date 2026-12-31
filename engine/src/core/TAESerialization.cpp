@@ -5,7 +5,9 @@
 
 #include <nlohmann/json.hpp>
 
+#include <filesystem>
 #include <fstream>
+#include <system_error>
 #include <algorithm>
 
 namespace forge {
@@ -33,6 +35,7 @@ static AnimEventType parseEventType(const std::string& s) {
   if (s == "StartTrail") return AnimEventType::StartTrail;
   if (s == "StopTrail") return AnimEventType::StopTrail;
   if (s == "SpawnImpactVFX") return AnimEventType::SpawnImpactVFX;
+  if (s == "RecoveryBegin") return AnimEventType::RecoveryBegin;
   LOG_WARN("[TAE] Unkown event type '{}' - defaulting to SpawnHitbox.", s);
   return AnimEventType::SpawnHitbox;
 }
@@ -60,6 +63,7 @@ static std::string eventTypeToString(AnimEventType t) {
     case AnimEventType::StartTrail: return "StartTrail";
     case AnimEventType::StopTrail: return "StopTrail";
     case AnimEventType::SpawnImpactVFX: return "SpawnImpactVFX";
+    case AnimEventType::RecoveryBegin: return "RecoveryBegin";
   }
   return "SpawnHitbox";
 }
@@ -87,7 +91,8 @@ std::vector<AnimEvent> TAESerialization::load(const std::string& absPath,
   }
 
   // Top-level root motion fields
-  outRootBone = j.value("rootBone", std::string("root"));
+  // No key means no root motion. Every sidecar the editor saves has the key
+  outRootBone = j.value("rootBone", std::string{});
   outExtractY = j.value("extractRootY", false);
 
   if (!j.contains("events") || !j["events"].is_array()) {
@@ -150,7 +155,7 @@ std::vector<AnimEvent> TAESerialization::load(const std::string& absPath) {
   return load(absPath, rootBone, extractY, ignored);
 }
 
-void TAESerialization::save(const std::string& absPath, const AnimationClip& clip) {
+bool TAESerialization::save(const std::string& absPath, const AnimationClip& clip) {
   nlohmann::json j;
   j["clip"] = clip.name;
   j["rootBone"] = clip.rootBoneName;
@@ -186,11 +191,31 @@ void TAESerialization::save(const std::string& absPath, const AnimationClip& cli
     j["syncEvents"] = syncArr;
   }
 
-  std::ofstream f(absPath);
-  if (!f.is_open()) {
-    LOG_ERROR("[TAE] Could not write to sidecar: '{}'", absPath);
+  // Write a temp file next to the target, then rename it over the target. A crash or a
+  // full disk in the middle leaves the old sidecar as it was
+  const std::string tmpPath = absPath + ".tmp";
+  {
+    std::ofstream f(tmpPath, std::ios::trunc);
+    if (f.is_open()) f << j.dump(2);
+    f.close(); // flushes; a full disk only shows up here. Also sets failbit if open failed
+    if (!f) {
+      LOG_ERROR("[TAE] Could not write to sidecar: '{}'", absPath);
+      std::error_code ignored;
+      std::filesystem::remove(tmpPath, ignored);
+      return false;
+    }
   }
-  f << j.dump(2);
+
+  std::error_code ec;
+  std::filesystem::rename(tmpPath, absPath, ec);
+  if (ec) {
+    LOG_ERROR("[TAE] Could not write to sidecar: '{}' ({})", absPath, ec.message());
+    std::error_code ignored;
+    std::filesystem::remove(tmpPath, ignored);
+    return false;
+  }
+
   LOG_INFO("[TAE] Saved {} events to '{}'", clip.events.size(), absPath);
+  return true;
 }
 }

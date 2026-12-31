@@ -11,6 +11,11 @@
       "endTime": 0.7020000219345093,
       "startTime": 0.7020000219345093,
       "type": "RootMotionEnd"
+    },
+    {
+      "endTime": 0.5,
+      "startTime": 0.12,
+      "type": "IFrame"
     }
   ],
   "extractRootY": false,

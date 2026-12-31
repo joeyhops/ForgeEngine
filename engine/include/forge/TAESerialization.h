@@ -21,7 +21,8 @@ public:
 
   static std::vector<AnimEvent> load(const std::string& absPath);
 
-  static void save(const std::string& absPath, const AnimationClip& clip);
+  // Returns false, and leaves any existing file untouched, when the write fails
+  static bool save(const std::string& absPath, const AnimationClip& clip);
 
 };
 

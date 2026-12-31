@@ -25,6 +25,7 @@ public:
   void setDirectional(const glm::vec3& direction, const glm::vec3& color, float intensity);
 
   void addPointLight(const Light& light);
+  void setPointLight(int i, const Light& light);
   void clearPointLights();
 
   void setAmbient(const glm::vec3& color, float intensity);

@@ -39,6 +39,7 @@ set(FORGE_TEST_UNIT
   unit/test_EventBus.cpp
   unit/test_FlagManager.cpp
   unit/test_RootMotionPayload.cpp
+  unit/test_InputBuffer.cpp
 )
 
 set(FORGE_TEST_COMPONENT
@@ -53,6 +54,7 @@ set(FORGE_TEST_COMPONENT
   component/test_CombatComponent.cpp
   component/test_CombatSystem.cpp
   component/test_Animator.cpp
+  component/test_AIComponent.cpp
   component/test_TriggerVolume.cpp
   component/test_MapGeometry.cpp
   component/test_AssetDefs.cpp
@@ -78,7 +80,10 @@ add_executable(forge_tests
   ${FORGE_TEST_SCENARIO}
 )
 
-target_include_directories(forge_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(forge_tests PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}
+  ${PROJECT_SOURCE_DIR}/game/src # header-only game code: InputBuffer.h
+)
 
 target_link_libraries(forge_tests PRIVATE Catch2::Catch2WithMain)
 forge_link_engine(forge_tests)

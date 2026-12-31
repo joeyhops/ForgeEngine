@@ -143,7 +143,7 @@ TEST_CASE("Blend2D root motion reproduces linear functions exactly",
 // AnimEventReader drops anything below 0.5 per event; at a triangle centroid all
 // three corners are 1/3, so an event authored on every clip is invisible
 TEST_CASE("Blend2D keeps an event authored on every clip visible inside a triangle",
-          "[component][anim][blend2d][events][!shouldfail][bug:A8]") {
+          "[component][anim][blend2d][events][bug:A8]") {
   StrafeRig rig;
   rig.tick({ 0.2367f, 0.57f });
   INFO("weights " << rig.node().m_weights.x << " " << rig.node().m_weights.y << " "

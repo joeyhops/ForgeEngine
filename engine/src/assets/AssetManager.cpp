@@ -740,7 +740,7 @@ std::shared_ptr<AnimationClip> AssetManager::loadAnimationClip(
   auto clip = std::make_shared<AnimationClip>();
   clip->name        = clipName.empty() ? std::string(anim->mName.C_Str()) : clipName;
   clip->ticksPerSec = ticksPerSec;
-  clip->duration    = static_cast<float>(anim->mDuration / anim->mTicksPerSecond);
+  clip->duration    = static_cast<float>(anim->mDuration) / ticksPerSec;
  
   clip->tracks.reserve(anim->mNumChannels);
  
@@ -777,7 +777,7 @@ std::shared_ptr<AnimationClip> AssetManager::loadAnimationClip(
       if (k < channel->mNumPositionKeys) rawTime = channel->mPositionKeys[k].mTime;
       else if (k < channel->mNumRotationKeys) rawTime = channel->mRotationKeys[k].mTime;
       else rawTime = channel->mScalingKeys[k].mTime;
-      frame.time = static_cast<float>(rawTime / anim->mTicksPerSecond);
+      frame.time = static_cast<float>(rawTime) / ticksPerSec;
       // Rotation
       unsigned int ri = static_cast<unsigned int>(
         std::min(k, (size_t)(channel->mNumRotationKeys - 1)));
@@ -914,10 +914,14 @@ void AssetManager::loadWeaponDefs(const std::string& relativePath) {
       }
     }
 
-    WeaponDef def = parseEntry(entryJson);
-    std::string defId = def.id;
-    s_weaponDefs[defId] = std::move(def);
-    LOG_INFO("[AssetManager] Loaded weapon def '{}'", defId);
+    try {
+      WeaponDef def = parseEntry(entryJson);
+      std::string defId = def.id;
+      s_weaponDefs[defId] = std::move(def);
+      LOG_INFO("[AssetManager] Loaded weapon def '{}'", defId);
+    } catch (const std::exception& e) { // json errors and the missing-boneAttach throw
+      LOG_ERROR("[AssetManager] loadWeaponDefs: skipping entry: {}", e.what());
+    }
   }
 
   LOG_INFO("[AssetManager] loadedWeaponDefs: {} weapons loaded from '{}'", s_weaponDefs.size(), relativePath);
@@ -972,10 +976,14 @@ void AssetManager::loadMovesetDefs(const std::string& relativePath) {
       }
     }
 
-    MovesetDef def = parseEntry(entryJson);
-    std::string defId = def.id;
-    s_movesetDefs[defId] = std::move(def);
-    LOG_INFO("[AssetManager] Loaded Moveset Def {} ({} clips)", defId, s_movesetDefs[defId].clips.size());
+    try {
+      MovesetDef def = parseEntry(entryJson);
+      std::string defId = def.id;
+      s_movesetDefs[defId] = std::move(def);
+      LOG_INFO("[AssetManager] Loaded Moveset Def {} ({} clips)", defId, s_movesetDefs[defId].clips.size());
+    } catch (const std::exception& e) {
+      LOG_ERROR("[AssetManager] loadMovesetDefs: skipping entry: {}", e.what());
+    }
   }
   LOG_INFO("[AssetManager] loadMovesetDefs: {} movesets loaded from '{}'",
            s_movesetDefs.size(), relativePath);

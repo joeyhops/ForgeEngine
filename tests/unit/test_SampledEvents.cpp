@@ -162,3 +162,26 @@ TEST_CASE("AnimEventReader distinguishes payload-specific and payload-agnostic q
   }
 }
 
+
+TEST_CASE("AnimEventReader counts overlapping windows of one clip once",
+          "[unit][anim][events][bug:A8]") {
+  SampledEventsBuffer buff;
+  for (int i = 0; i < 2; ++i) {
+    SampledEvent e;
+    e.type = AnimEventType::SpawnHitbox;
+    e.weight = 0.3f;
+    e.sourceNodeIdx = 4;
+    buff.Append(e);
+  }
+  AnimEventReader reader;
+  reader.refresh(buff);
+  CHECK_FALSE(reader.activeType(AnimEventType::SpawnHitbox));
+
+  SampledEvent other;
+  other.type = AnimEventType::SpawnHitbox;
+  other.weight = 0.25f;
+  other.sourceNodeIdx = 5;
+  buff.Append(other);
+  reader.refresh(buff);
+  CHECK(reader.activeType(AnimEventType::SpawnHitbox));
+}

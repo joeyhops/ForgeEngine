@@ -1,0 +1,41 @@
+{
+  "clip": "slash",
+  "rootBone": "",
+  "extractRootY": false,
+  "events": [
+    {
+      "type": "SpawnHitbox",
+      "startTime": 0.74,
+      "endTime": 0.96,
+      "payload": "mixamorig:RightHand",
+      "capsules": [
+        {
+          "p0": [
+            0.0,
+            0.245,
+            0.03
+          ],
+          "p1": [
+            0.0,
+            1.4,
+            -0.025
+          ],
+          "r": 0.122
+        },
+        {
+          "p0": [
+            0.0,
+            1.5,
+            0.0
+          ],
+          "p1": [
+            0.0,
+            1.5,
+            0.0
+          ],
+          "r": 0.1
+        }
+      ]
+    }
+  ]
+}

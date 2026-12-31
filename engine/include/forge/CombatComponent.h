@@ -35,6 +35,7 @@ struct HitEvent {
   float poiseDamage;
   glm::vec3 direction; // Direction hit came from (for knockback)
   std::string damageType;
+  bool ignoresGuard = false; // perilous attack, or it landed outside the guard's arc
 };
 
 enum class ReceptiveHitWindowType { None, Parry, Deflect };
@@ -69,15 +70,16 @@ public:
   // Falls back to barehand r1 if name not found or no weapon equipped
   const AttackData& getAttackData(const std::string& name) const;
 
+  // Script/environment damage. Skips the i-frame check: a roll does not save you from it
   void takeDamage(float amount) {
-    applyHit({ amount, 0.0f, glm::vec3(0.0f), "script" });
+    resolveDamage({ amount, 0.0f, glm::vec3(0.0f), "script" });
   }
 
   void healToFull() { m_hp = m_maxHp; }
 
   void revive();
   
-  // incoming Hit
+  // incoming Hit. Ignored during i-frames
   void applyHit(const HitEvent& hit);
 
   // Guards
@@ -168,10 +170,14 @@ public:
   bool isInReceptiveWindow() const { return m_inReceptiveWindow; }
   ReceptiveHitWindowType getReceptiveWindowType() const { return m_receptiveWindowType; }
 
+  // I-frames: true while a dominant IFrame window is active
+  bool isInvulnerable() const { return m_invulnerable; }
+
   // Perilous Mark
   bool isCurrentHitPerilous() const { return m_activeHitPerilous; }
 private:
   void setupFSM();
+  void resolveDamage(const HitEvent& hit);
   void tickAttack(float dt);
   void tickStamina(float dt);
   void tickPoise(float dt);
@@ -245,6 +251,9 @@ private:
 
   // Perilous mark
   bool m_activeHitPerilous = false;
+
+  // I-frames
+  bool m_invulnerable = false;
 };
 
 }

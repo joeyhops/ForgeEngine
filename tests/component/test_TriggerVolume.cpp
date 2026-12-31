@@ -109,7 +109,7 @@ TEST_CASE("TriggerVolume does not count static level geometry as an occupant",
 }
 
 TEST_CASE("TriggerVolume does not count another overlapping trigger as an occupant",
-          "[component][physics][trigger][!shouldfail][bug:C5]") {
+          "[component][physics][trigger][bug:C5]") {
   PhysicsWorld physics;
   int enters = 0;
   TriggerVolume trigger(physics, glm::vec3(0, 5, 0), glm::vec3(1, 1, 1), [&] { ++enters; });
@@ -121,3 +121,15 @@ TEST_CASE("TriggerVolume does not count another overlapping trigger as an occupa
   CHECK_FALSE(trigger.isOverlapping());
 }
 
+
+TEST_CASE("PhysicsWorld raycast passes through triggers and stops at solids",
+          "[component][physics][raycast]") {
+  PhysicsWorld physics;
+  StaticBox floor(physics, { 0, -0.5f, 0 }, { 10, 0.5f, 10 });
+  TriggerVolume trigger(physics, glm::vec3(0, 3, 0), glm::vec3(1, 1, 1));
+  physics.step(1.0f / 60.0f);
+
+  const RaycastHit hit = physics.raycast({ 0, 10, 0 }, { 0, -10, 0 });
+  REQUIRE(hit.hit);
+  CHECK(std::abs(hit.point.y) < 0.05f);
+}

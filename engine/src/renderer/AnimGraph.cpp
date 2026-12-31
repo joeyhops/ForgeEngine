@@ -52,12 +52,15 @@ UpdateResult ClipNode::update(const UpdateContext& ctx) {
   m_prevTime = m_time;
   m_time += ctx.dt;
 
-  if (m_pDef->loop && m_clip && m_time >= m_clip->duration) {
+  // Leave m_prevTime at the real pre-wrap position. Both consumers below need it:
+  // tickTAEEvents scans the tail [prev, end) and sampleRootDelta splits the seam
+  bool wrapped = false;
+  if (m_pDef->loop && m_clip && m_clip->duration > 0.0f && m_time >= m_clip->duration) {
     m_time = fmodf(m_time, m_clip->duration);
-    m_prevTime = 0.0f;
+    wrapped = true;
   }
 
-  SampledEventRange evRange = tickTAEEvents(ctx, m_prevTime, m_time);
+  SampledEventRange evRange = tickTAEEvents(ctx, m_prevTime, m_time, wrapped);
 
   // Root motion: math stays same but returned instead of cached
   glm::vec3 rootDelta(0.0f);
@@ -86,14 +89,38 @@ UpdateResult ClipNode::update(const UpdateContext& ctx, SyncTrackTimeRange range
   m_prevTime = m_time;
 
   const float dur = m_clip->duration;
-  const float endPct = m_clip->syncTrack.SyncPosToPercentage(range.endSyncPos);
-  m_time = endPct * dur;
+  const float target = m_clip->syncTrack.SyncPosToPercentage(range.endSyncPos) * dur;
 
-  // detect loop wrap: parents sync clock wrapped so endSyncPos < startSyncPos
-  const bool wrapped = m_time < m_prevTime; 
-  if (wrapped) m_prevTime = 0.0f;
+  // How far the parent's clock moved, folded onto one loop. The +-count terms undo
+  // the jump PercentageToSyncPos makes where the last marker's segment meets the first
+  const float count = static_cast<float>(m_clip->syncTrack.count());
+  float syncStep = range.endSyncPos - range.startSyncPos;
+  if (syncStep >= count) syncStep -= count;
+  else if (syncStep < -0.5f * count) syncStep += count;
+  const float expected = (syncStep / count) * dur;
 
-  SampledEventRange evRange = tickTAEEvents(ctx, m_prevTime, m_time);
+  // target is a position on a circle, so (target - prev) is only known up to one whole
+  // loop. Pick the reading that lands closest to what the parent's clock says
+  bool wrapped = false;
+  float step = target - m_prevTime;
+  if (step - expected < -0.5f * dur) { step += dur; wrapped = true; }
+  else if (step - expected > 0.5f * dur) step -= dur;
+
+  if (std::abs(step - expected) > 0.25f * dur) {
+    // This clip was not being updated and just joined the blend: snap to the shared
+    // phase. Nothing between the stale playhead and the new one was ever played
+    m_time = m_prevTime = target;
+    wrapped = false;
+  } else if (step < 0.0f) {
+    // Blend alpha moved the markers and the position slid back a hair. Hold still
+    // for this frame. The next range re-derives the position, so no error builds up
+    m_time = m_prevTime;
+    wrapped = false;
+  } else {
+    m_time = target;
+  }
+
+  SampledEventRange evRange = tickTAEEvents(ctx, m_prevTime, m_time, wrapped);
 
   glm::vec3 rootDelta(0.0f);
   if (m_clip) {
@@ -127,17 +154,27 @@ std::string ClipNode::getDebugStateInfo() const {
   return m_clip->name + " [" + std::to_string(m_time).substr(0, 4) + "s]";
 }
 
-SampledEventRange ClipNode::tickTAEEvents(const UpdateContext& ctx, float prevTime, float curTime) {
+SampledEventRange ClipNode::tickTAEEvents(const UpdateContext& ctx, float prevTime, float curTime, bool wrapped) {
   SampledEventRange range{ ctx.events.CurrentSize(), ctx.events.CurrentSize() };
   if (!m_clip) return range;
   const auto& events = m_clip->events;
   const float dur = m_clip->duration > 1e-6f ? m_clip->duration : 1.0f;
 
+  // The one frame in which a non-looping clip reaches its end
+  const bool endedNow = m_pDef && !m_pDef->loop && prevTime < dur && curTime >= dur;
+
+  // Did the playhead move past time s this frame?
+  const auto crossed = [&](float s) {
+    if (wrapped) return s >= prevTime || s < curTime; // tail of the old loop + head of the new
+    if (m_pDef && !m_pDef->loop && s >= dur) return endedNow; // authored at (or past) the end
+    return prevTime <= s && curTime > s;
+  };
+
   for (int i = 0; i < (int)events.size(); i++) {
     const AnimEvent& ev = events[i];
     const bool oneShot = (ev.startTime == ev.endTime);
     const bool active = oneShot
-        ? (prevTime <= ev.startTime && curTime > ev.startTime) // crossed this frame
+        ? crossed(ev.startTime)
         : (curTime >= ev.startTime && curTime < ev.endTime); // window contains now
     if (!active) continue;
 
@@ -372,36 +409,43 @@ const AnimationClip* StateMachineNode::getActiveClip() const {
   return (idx >= 0 && m_stateNodes[idx]) ? m_stateNodes[idx]->getActiveClip() : nullptr;
 }
 
-bool StateMachineNode::evaluateConditions(const TransitionDef& td,
-                                          AnimParamTable& params) const {
-  bool result = td.requireAll;
-
-  for (const auto& cond : td.conditions) {
-    bool condResult = false;
-    switch (cond.type) {
-      case ConditionType::TriggerConsumed:
-        condResult = params.consumeTrigger(cond.param);
-        break;
-      case ConditionType::BoolTrue:
-        condResult = params.getBool(cond.param);
-        break;
-      case ConditionType::BoolFalse:
-        condResult = !params.getBool(cond.param);
-        break;
-      case ConditionType::SourceNodeFinished: {
-        int srcIdx = findStateIndex(td.fromState);
-        if (srcIdx >= 0 && srcIdx < (int)m_stateNodes.size() && m_stateNodes[srcIdx])
-          condResult = m_stateNodes[srcIdx]->isFinished();
-        break;
-      }
+bool StateMachineNode::conditionMet(const TransitionConditionDef& cond, const TransitionDef& td,
+                                    const AnimParamTable& params) const {
+  switch (cond.type) {
+    case ConditionType::TriggerConsumed: return params.hasTrigger(cond.param); // peek only
+    case ConditionType::BoolTrue: return params.getBool(cond.param);
+    case ConditionType::BoolFalse: return !params.getBool(cond.param);
+    case ConditionType::SourceNodeFinished: {
+      const int srcIdx = findStateIndex(td.fromState);
+      return srcIdx >= 0 && srcIdx < (int)m_stateNodes.size() && m_stateNodes[srcIdx]
+          && m_stateNodes[srcIdx]->isFinished();
     }
-    if (td.requireAll) result = result && condResult;
-    else result = result || condResult;
-
-    if (td.requireAll && !result) return false;
-    if (!td.requireAll && result) return true;
   }
-  return result;
+  return false;
+}
+
+// Pure query. Nothing is consumed until the transition really fires
+bool StateMachineNode::evaluateConditions(const TransitionDef& td, const AnimParamTable& params) const {
+  for (const auto& cond : td.conditions) {
+    const bool met = conditionMet(cond, td, params);
+    if (td.requireAll && !met) return false;
+    if (!td.requireAll && met) return true;
+  }
+  return td.requireAll;
+}
+
+// Called once, for the transition that fired. AND used every trigger it lists. OR used
+// only the first condition that was true, so a second trigger stays set for later
+void StateMachineNode::consumeTriggers(const TransitionDef& td, AnimParamTable& params) const {
+  for (const auto& cond : td.conditions) {
+    const bool isTrigger = cond.type == ConditionType::TriggerConsumed;
+    if (td.requireAll) {
+      if (isTrigger) params.consumeTrigger(cond.param);
+    } else if (conditionMet(cond, td, params)) {
+      if (isTrigger) params.consumeTrigger(cond.param);
+      return;
+    }
+  }
 }
 
 int StateMachineNode::findStateIndex(const std::string& name) const {
@@ -478,6 +522,7 @@ UpdateResult StateMachineNode::updateInternal(const UpdateContext& ctx, const Sy
       if (!isAny && t.fromState != m_currentState) continue;
       if (t.toState == m_currentState) continue;
       if (evaluateConditions(t, ctx.params)) {
+        consumeTriggers(t, ctx.params); // before transitionTo resets nodes the conditions look at
         transitionTo(t.toState, t.blendTime, ctx.params);
         return true;
       }
@@ -1004,6 +1049,80 @@ std::string ClipSelectorNode::getDebugStateInfo() const {
   return "ClipSelectorNode[" + std::to_string(m_selected) + ":empty]";
 }
 
+// Everything GraphInstance::Create() and the node updates assume without checking.
+// Create() indexes m_nodes and static_casts children, so a bad index or a wrong child
+// type there is undefined behaviour. Reject the file here, where we can name the node
+static bool ValidateGraph(const GraphDefinition& def, const std::string& path) {
+  const int n = (int)def.m_nodeDefs.size();
+  const auto isClip = [&](int i) { return def.m_nodeTypeIDs[i] == forge::fnv1a("ClipNode::Definition"); };
+
+  bool ok = true;
+  const auto fail = [&](int node, const std::string& why) {
+    LOG_ERROR("[AnimGraph] '{}' node {}: {}", path, node, why);
+    ok = false;
+  };
+
+  if (def.m_rootNodeIndex < 0 || def.m_rootNodeIndex >= n) {
+    LOG_ERROR("[AnimGraph] '{}': rootNodeIndex {} is outside 0..{}", path, def.m_rootNodeIndex, n - 1);
+    return false;
+  }
+
+  std::vector<std::vector<int>> children(n);
+  const auto link = [&](int parent, int child, bool mustBeClip) {
+    if (child < 0 || child >= n) fail(parent, "child index " + std::to_string(child) + " is out of range");
+    else if (mustBeClip && !isClip(child)) fail(parent, "child " + std::to_string(child) + " must be a ClipNode");
+    else children[parent].push_back(child);
+  };
+
+  for (int i = 0; i < n; ++i) {
+    const IAnimNodeDefinition* d = def.m_nodeDefs[i].get();
+    const TypeID tid = def.m_nodeTypeIDs[i];
+    if (tid == forge::fnv1a("Blend1DNode::Definition")) {
+      const auto* b = static_cast<const Blend1DNode::Definition*>(d);
+      if (b->childNodeIndices.empty()) fail(i, "Blend1D has no children");
+      if (b->thresholds.size() != b->childNodeIndices.size()) fail(i, "threshold count != child count");
+      if (!std::is_sorted(b->thresholds.begin(), b->thresholds.end())) fail(i, "thresholds must ascend");
+      for (int16_t c : b->childNodeIndices) link(i, c, false);
+    } else if (tid == forge::fnv1a("Blend2DNode::Definition")) {
+      const auto* b = static_cast<const Blend2DNode::Definition*>(d);
+      if (b->clips.empty()) fail(i, "Blend2D has no clips");
+      for (const auto& c : b->clips) link(i, c.nodeIndex, true);
+    } else if (tid == forge::fnv1a("ClipSelectorNode::Definition")) {
+      const auto* s = static_cast<const ClipSelectorNode::Definition*>(d);
+      for (const auto& e : s->entries) link(i, e.nodeIndex, true);
+    } else if (tid == forge::fnv1a("StateMachineNode::Definition")) {
+      const auto* s = static_cast<const StateMachineNode::Definition*>(d);
+      const auto hasState = [&](const std::string& name) {
+        return std::any_of(s->states.begin(), s->states.end(),
+                           [&](const StateMachineNode::StateDef& st) { return st.name == name; });
+      };
+      for (const auto& st : s->states) link(i, st.nodeIndex, false);
+      if (!hasState(s->initialState)) fail(i, "initialState '" + s->initialState + "' is not a state");
+      for (const auto& t : s->transitions) {
+        if (!hasState(t.toState)) fail(i, "transition to unknown state '" + t.toState + "'");
+        if (!t.fromState.empty() && !hasState(t.fromState))
+          fail(i, "transition from unknown state '" + t.fromState + "'");
+      }
+    }
+  }
+
+  // A node that reaches itself would recurse in update() until the stack runs out
+  std::vector<int> mark(n, 0); // 0 = new, 1 = on the current path, 2 = finished
+  std::function<bool(int)> acyclic = [&](int i) {
+    if (mark[i] == 1) return false;
+    if (mark[i] == 2) return true;
+    mark[i] = 1;
+    for (int c : children[i])
+      if (!acyclic(c)) return false;
+    mark[i] = 2;
+    return true;
+  };
+  for (int i = 0; i < n; ++i)
+    if (mark[i] == 0 && !acyclic(i)) { fail(i, "is part of, or leads to, a cycle"); break; }
+
+  return ok;
+}
+
 std::shared_ptr<GraphDefinition> GraphDefinition::LoadFromJson(const std::string& path) {
   std::string absPath = forge::AssetManager::resolvePath(path);
   std::ifstream f(absPath);
@@ -1029,81 +1148,100 @@ std::shared_ptr<GraphDefinition> GraphDefinition::LoadFromJson(const std::string
   auto def = std::make_shared<GraphDefinition>();
   def->m_rootNodeIndex = static_cast<int16_t>(root.value("rootNodeIndex", 0));
 
+  if (!root.contains("nodes") || !root["nodes"].is_array() || root["nodes"].empty()) {
+    LOG_ERROR("[AnimGraph] '{}' has no nodes", path);
+    return nullptr;
+  }
   const auto& nodesJson = root["nodes"];
   def->m_nodeDefs.resize(nodesJson.size());
 
-  // Pass 1: allocate each definition by type name via type registry
-  for (int i = 0; i < (int)nodesJson.size(); ++i) {
-    const auto& n = nodesJson[i];
-    const std::string typeStr = n["type"].get<std::string>().c_str();
-    TypeID tid = forge::fnv1a(typeStr);
+  // .at() throws on a missing key, unlike [] on a const json, which is undefined behaviour.
+  // One catch below turns every missing or mistyped field into a load error
+  try {
+    // Pass 1: allocate each definition by type name via type registry
+    for (int i = 0; i < (int)nodesJson.size(); ++i) {
+      const auto& n = nodesJson[i];
+      const std::string typeStr = n.at("type").get<std::string>().c_str();
+      TypeID tid = forge::fnv1a(typeStr);
 
-    if (tid == forge::fnv1a("ClipNode::Definition")) {
-      auto d = std::make_unique<ClipNode::Definition>();
-      d->clipFile = n.value("clipFile", "");
-      d->clipName = n.value("clipName", "");
-      d->taeKey = n.value("taeKey", "");
-      d->actionKey = n.value("actionKey", "");
-      d->ownerName = n.value("ownerName", "");
-      d->loop = n.value("loop", true);
-      def->m_nodeDefs[i] = std::move(d);
-      def->m_nodeTypeIDs.push_back(tid);
-    } else if (tid == forge::fnv1a("Blend1DNode::Definition")) {
-      auto d = std::make_unique<Blend1DNode::Definition>();
-      d->paramName = n.value("paramName", "");
-      d->thresholds = n["thresholds"].get<std::vector<float>>();
-      d->childNodeIndices = n ["childNodeIndices"].get<std::vector<int16_t>>();
-      def->m_nodeDefs[i] = std::move(d);
-      def->m_nodeTypeIDs.push_back(tid);
-    } else if (tid == forge::fnv1a("Blend2DNode::Definition")) {
-      auto d = std::make_unique<Blend2DNode::Definition>();
-      d->xParamName = n.value("xParamName", "");
-      d->zParamName = n.value("zParamName", "");
-      for (const auto& c : n["clips"])
-        d->clips.push_back({ c["x"].get<float>(), c["z"].get<float>(), 
-                             c["nodeIndex"].get<int16_t>() });
-      def->m_nodeDefs[i] = std::move(d);
-      def->m_nodeTypeIDs.push_back(tid);
-    } else if (tid == forge::fnv1a("ClipSelectorNode::Definition")) {
-      auto d = std::make_unique<ClipSelectorNode::Definition>();
-      d->paramName = n.value("paramName", "");
-      d->ownerName = n.value("ownerName", "");
-      for (const auto& e : n["entries"])
-        d->entries.push_back({ e["selectorIndex"].get<int>(),
-                               e["nodeIndex"].get<int16_t>() });
-      def->m_nodeDefs[i] = std::move(d);
-      def->m_nodeTypeIDs.push_back(tid);
-    } else if (tid == forge::fnv1a("StateMachineNode::Definition")) {
-      auto d = std::make_unique<StateMachineNode::Definition>();
-      d->initialState = n.value("initialState", "");
-      for (const auto& s : n["states"])
-        d->states.push_back({ s["name"].get<std::string>(),
-                              s["nodeIndex"].get<int16_t>() });
-      for (const auto& t : n["transitions"]) {
-        StateMachineNode::TransitionDef td;
-        td.fromState = t.value("fromState", "");
-        td.toState = t.value("toState", "");
-        td.blendTime = t.value("blendTime", 0.2f);
-        td.requireAll = t.value("requireAll", true);
-        for (const auto& c : t["conditions"]) {
-          TransitionConditionDef cond;
-          std::string typeStr = c["type"].get<std::string>();
-          if (typeStr == "TriggerConsumed") cond.type = ConditionType::TriggerConsumed;
-          else if (typeStr == "BoolTrue") cond.type = ConditionType::BoolTrue;
-          else if (typeStr == "BoolFalse") cond.type = ConditionType::BoolFalse;
-          else if (typeStr == "SourceNodeFinished") cond.type = ConditionType::SourceNodeFinished;
-          cond.param = c.value("param", "");
-          td.conditions.push_back(cond);
+      if (tid == forge::fnv1a("ClipNode::Definition")) {
+        auto d = std::make_unique<ClipNode::Definition>();
+        d->clipFile = n.value("clipFile", "");
+        d->clipName = n.value("clipName", "");
+        d->taeKey = n.value("taeKey", "");
+        d->actionKey = n.value("actionKey", "");
+        d->ownerName = n.value("ownerName", "");
+        d->loop = n.value("loop", true);
+        def->m_nodeDefs[i] = std::move(d);
+        def->m_nodeTypeIDs.push_back(tid);
+      } else if (tid == forge::fnv1a("Blend1DNode::Definition")) {
+        auto d = std::make_unique<Blend1DNode::Definition>();
+        d->paramName = n.value("paramName", "");
+        d->thresholds = n.at("thresholds").get<std::vector<float>>();
+        d->childNodeIndices = n.at("childNodeIndices").get<std::vector<int16_t>>();
+        def->m_nodeDefs[i] = std::move(d);
+        def->m_nodeTypeIDs.push_back(tid);
+      } else if (tid == forge::fnv1a("Blend2DNode::Definition")) {
+        auto d = std::make_unique<Blend2DNode::Definition>();
+        d->xParamName = n.value("xParamName", "");
+        d->zParamName = n.value("zParamName", "");
+        for (const auto& c : n.at("clips"))
+          d->clips.push_back({ c.at("x").get<float>(), c.at("z").get<float>(), 
+                               c.at("nodeIndex").get<int16_t>() });
+        def->m_nodeDefs[i] = std::move(d);
+        def->m_nodeTypeIDs.push_back(tid);
+      } else if (tid == forge::fnv1a("ClipSelectorNode::Definition")) {
+        auto d = std::make_unique<ClipSelectorNode::Definition>();
+        d->paramName = n.value("paramName", "");
+        d->ownerName = n.value("ownerName", "");
+        for (const auto& e : n.at("entries"))
+          d->entries.push_back({ e.at("selectorIndex").get<int>(),
+                                 e.at("nodeIndex").get<int16_t>() });
+        def->m_nodeDefs[i] = std::move(d);
+        def->m_nodeTypeIDs.push_back(tid);
+      } else if (tid == forge::fnv1a("StateMachineNode::Definition")) {
+        auto d = std::make_unique<StateMachineNode::Definition>();
+        d->initialState = n.value("initialState", "");
+        for (const auto& s : n.at("states"))
+          d->states.push_back({ s.at("name").get<std::string>(),
+                                s.at("nodeIndex").get<int16_t>() });
+        for (const auto& t : n.at("transitions")) {
+          StateMachineNode::TransitionDef td;
+          td.fromState = t.value("fromState", "");
+          td.toState = t.value("toState", "");
+          td.blendTime = t.value("blendTime", 0.2f);
+          td.requireAll = t.value("requireAll", true);
+          for (const auto& c : t.at("conditions")) {
+            TransitionConditionDef cond;
+            std::string typeStr = c.at("type").get<std::string>();
+            if (typeStr == "TriggerConsumed") cond.type = ConditionType::TriggerConsumed;
+            else if (typeStr == "BoolTrue") cond.type = ConditionType::BoolTrue;
+            else if (typeStr == "BoolFalse") cond.type = ConditionType::BoolFalse;
+            else if (typeStr == "SourceNodeFinished") cond.type = ConditionType::SourceNodeFinished;
+            else {
+              LOG_ERROR("[AnimGraph] '{}' node {}: unknown condition type '{}'", path, i, typeStr);
+              return nullptr;
+            }
+            cond.param = c.value("param", "");
+            td.conditions.push_back(cond);
+          }
+          d->transitions.push_back(std::move(td));
         }
-        d->transitions.push_back(std::move(td));
+        def->m_nodeDefs[i] = std::move(d);
+        def->m_nodeTypeIDs.push_back(tid);
+      } else {
+        // Skipping it would leave m_nodeTypeIDs one short, and every node after it would be
+        // constructed as its neighbour's type
+        LOG_ERROR("[AnimGraph] '{}' node {}: unknown node type '{}'", path, i, typeStr);
+        return nullptr;
       }
-      def->m_nodeDefs[i] = std::move(d);
-      def->m_nodeTypeIDs.push_back(tid);
-    } else {
-      LOG_WARN("[AnimGraph] LoadFromJson: unhandled node type at index {}", i);
     }
+  } catch (const nlohmann::json::exception& e) {
+    LOG_ERROR("[AnimGraph] '{}': bad or missing field: {}", path, e.what());
+    return nullptr;
   }
 
+  if (!ValidateGraph(*def, path)) return nullptr;
   return def;
 }
 
@@ -1281,7 +1419,17 @@ GraphInstance GraphInstance::Create(std::shared_ptr<const GraphDefinition> def) 
 }
 
 GraphInstance GraphInstance::Clone() const {
-  return GraphInstance::Create(m_pDefinition);
+  if (!m_pDefinition) return {};
+  GraphInstance copy = GraphInstance::Create(m_pDefinition);
+
+  // Create() resolves clips from the definition. Swapped clips (weapon movesets) live
+  // only on the instance, so carry them over. Playback state starts fresh on purpose
+  const auto& typeIDs = m_pDefinition->m_nodeTypeIDs;
+  for (size_t i = 0; i < copy.m_nodes.size(); ++i) {
+    if (typeIDs[i] != forge::fnv1a("ClipNode::Definition")) continue;
+    static_cast<ClipNode*>(copy.m_nodes[i])->m_clip = static_cast<ClipNode*>(m_nodes[i])->m_clip;
+  }
+  return copy;
 }
 
 AnimGraphNode* GraphInstance::GetRootNode() const {

@@ -104,7 +104,7 @@ TEST_CASE("GraphInstance move-assignment releases the overwritten nodes' clips",
 }
 
 TEST_CASE("GraphInstance Clone preserves per-instance clip swaps",
-          "[component][anim][instance][!shouldfail][bug:Clone]") {
+          "[component][anim][instance][bug:Clone]") {
   GraphBuilder b;
   const auto c = b.clip("r1");
   auto def = b.root(c).build();

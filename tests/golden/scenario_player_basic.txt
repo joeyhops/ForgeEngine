@@ -22,7 +22,9 @@
 0240  step     dodge_forward
 0240  state    Dodging
 0247  open     RootMotionBegin
+0248  open     IFrame
 0248  close    RootMotionBegin
+0270  close    IFrame
 0283  open     RootMotionEnd
 0284  close    RootMotionEnd
 0286  state    Locomotion

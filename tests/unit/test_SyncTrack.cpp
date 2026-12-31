@@ -70,7 +70,7 @@ TEST_CASE("SyncTrack SyncPosToPercentage is periodic in the event count",
 }
 
 TEST_CASE("SyncTrack with a single event still folds sync positions into [0,1)",
-          "[unit][anim][sync][!shouldfail][bug:N5]") {
+          "[unit][anim][sync][bug:N5]") {
   const SyncTrack t = makeTrack({ { "Plant", 0.3f } });
   const float pct = t.SyncPosToPercentage(1.25f);
   CHECK(pct >= 0.0f);

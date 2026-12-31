@@ -19,7 +19,7 @@ InputManager::InputManager() {
   m_bindings[InputAction::LockOn] = GLFW_KEY_TAB;
   m_bindings[InputAction::Interact] = GLFW_KEY_E;
   m_bindings[InputAction::BonfireInteract] = GLFW_KEY_B;
-  m_bindings[InputAction::ReloadScript] = GLFW_KEY_F9;
+  m_bindings[InputAction::ReloadScript] = GLFW_KEY_F10;
   m_bindings[InputAction::ToggleUIMouse] = GLFW_KEY_GRAVE_ACCENT;
 }
 

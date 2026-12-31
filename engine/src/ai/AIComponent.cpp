@@ -72,25 +72,9 @@ void AIComponent::setupFSM() {
       m_attackTimer = 0.0f;
       LOG_INFO("[AI] {} attacking!", m_name);
 
-      // Choose attack - Will look up from Lua table
-      // for now set defaults
-
-      AttackData chosenAttack;
-      if (onChooseAttack) {
-        std::string choice = onChooseAttack();
-
-        chosenAttack.name = choice;
-        chosenAttack.damage = (choice == "R2") ? 50.0f : 200.0f;
-        chosenAttack.poiseDamage = (choice == "R2") ? 45.0f : 20.0f;
-        chosenAttack.staminaCost = (choice == "R2") ? 30.0f : 15.0f;
-      } else {
-        chosenAttack.name = "EnemySwipe";
-        chosenAttack.damage = 40.f; 
-        chosenAttack.poiseDamage = 20.f; 
-        chosenAttack.staminaCost = 15.0f; 
-      }
-
-      m_combat.tryAttack(chosenAttack);
+      // Lua picks the attack, the equipped weapon supplies the numbers
+      const std::string choice = onChooseAttack ? onChooseAttack() : "r1";
+      m_combat.tryAttack(m_combat.getAttackData(choice));
     },
     .onUpdate = [this](float dt) { tickAttack(dt); },
     .onExit = nullptr

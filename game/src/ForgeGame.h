@@ -3,6 +3,7 @@
 #include "PlayerEntity.h"
 #include "EnemyEntity.h"
 #include "InputManager.h"
+#include "InputBuffer.h"
 
 #include <forge/Application.h>
 #include <forge/AssetManager.h>
@@ -40,14 +41,18 @@ protected:
 private:
   enum class GameState { Playing, DeathSequence, YouDied, Respawning };
   std::string m_initialMap = "bonfire";
+  std::string m_pendingLevel; // set by Lua's loadLevel, applied at the start of a frame
 
   void setupLevel(const std::string& levelName = "level_01");
   void setupScripts();
   void registerEntityFactories();
+  void pollInput(float dt);
+  void applyLook();
   void handleInput(float dt);
   void applyMovement(float dt);
   void spawnWeaponPickup(const glm::vec3& pos, const std::string& weaponId, bool respawns);
-  void parseRootMotionPayload(const std::string& payloard);
+  void parseRootMotionPayload(const std::string& payload);
+  void releaseAnimLatches();
 
   void renderScene();
   void renderDebugOverlays();
@@ -87,6 +92,7 @@ private:
   PlayerEntity m_player;
   EnemyEntity m_enemy;
   InputManager m_input;
+  InputBuffer m_buffer;
 
   struct BonfireVolume {
     std::unique_ptr<forge::TriggerVolume> trigger;
@@ -139,6 +145,7 @@ private:
   float m_smoothMoveZ = 0.0f;
 
   glm::vec3 m_facingTarget = { 0.0f, 0.0f, -1.0f }; // desired forward (updated in handleInput)
+  static constexpr glm::vec3 k_modelForward = { 0.0f, 0.0f, 1.0f }; // the way the mesh looks at rest
   static constexpr float k_turnRateDeg = 540.0f; // deg/s in free mvmt
   static constexpr float k_lockOnTurnRate = 1080.0f; // deg/s when locked on
   static constexpr float k_locoParamSmoothing = 10.0f;
@@ -158,6 +165,8 @@ private:
   float m_rmScale = 1.0f;
   glm::bvec3 m_rmAxes = { true, false, true };
   bool m_kinematicMode = false;
+  std::string m_prevAnimState; // latches are released when this changes
+  static constexpr float k_playerGravity = -20.0f;
 
   // Damage feedback
   float m_hitStopTimer = 0.0f;

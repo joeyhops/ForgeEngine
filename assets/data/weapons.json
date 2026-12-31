@@ -4,6 +4,9 @@
     	"file": "data/weapons/longsword.weapon.json"
     },
     {
+      "file": "data/weapons/enemy_sword.weapon.json"
+    },
+    {
       "attacks": {
         "r1": {
           "activeTime": 0.12,

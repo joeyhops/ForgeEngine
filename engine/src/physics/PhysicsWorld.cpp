@@ -18,6 +18,19 @@ static btVector3 toBt(const glm::vec3& v) {
 }
 static glm::vec3 toGlm(const btVector3& v) { return glm::vec3(v.x(), v.y(), v.z()); }
 
+// Triggers are ghosts with no contact response. A ray should pass through them, or the
+// camera zooms in whenever one sits behind the player. A filter mask can't express this:
+// TriggerVolume uses group 2, which is also StaticFilter, the group of the level geometry
+struct SolidRayCallback : btCollisionWorld::ClosestRayResultCallback {
+  using ClosestRayResultCallback::ClosestRayResultCallback;
+
+  bool needsCollision(btBroadphaseProxy* proxy) const override {
+    const auto* obj = static_cast<const btCollisionObject*>(proxy->m_clientObject);
+    if (!obj->hasContactResponse()) return false;
+    return ClosestRayResultCallback::needsCollision(proxy);
+  }
+};
+
 PhysicsWorld::PhysicsWorld() {
   m_config = std::make_unique<btDefaultCollisionConfiguration>();
   m_dispatcher = std::make_unique<btCollisionDispatcher>(m_config.get());
@@ -88,7 +101,7 @@ RaycastHit PhysicsWorld::raycast(const glm::vec3& from, const glm::vec3& to) con
   btVector3 btTo = toBt(to);
 
   // ClosestRayResultCallback fills itself with hit info
-  btCollisionWorld::ClosestRayResultCallback callback(btFrom, btTo);
+  SolidRayCallback callback(btFrom, btTo);
   m_world->rayTest(btFrom, btTo, callback);
 
   RaycastHit result;

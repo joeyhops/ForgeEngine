@@ -50,7 +50,7 @@ TEST_CASE("AssetManager loads moveset definitions",
 
 // parseEntry throws on a missing boneAttach inside the loop, uncaught
 TEST_CASE("AssetManager skips a malformed weapon entry instead of throwing",
-          "[component][assets][defs][!shouldfail][bug:F4]") {
+          "[component][assets][defs][bug:F4]") {
   ClearAssetsOnExit guard;
   CHECK_NOTHROW(AssetManager::loadWeaponDefs(dataFile("defs/weapons_missing_bone.json")));
   CHECK(AssetManager::getWeaponDef("fine") != nullptr);

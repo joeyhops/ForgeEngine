@@ -20,7 +20,7 @@ namespace forge {
 // Helpers
 static const char* combatStateName(forge::CombatState s) {
   switch(s) {
-    case forge::CombatState::Idle: return "idle";
+    case forge::CombatState::Idle: return "Idle";
     case forge::CombatState::Walking: return "Walking";
     case forge::CombatState::Attacking: return "Attacking";
     case forge::CombatState::Recovering: return "Recovering";
@@ -144,6 +144,10 @@ void CombatSystem::resolveHit(CombatComponent& attacker,
   // internal m_hitLanded flag
   //
   // we expose this cleanly through a method
+  //
+  // I-frames come first: a dodged swing must not spend its token, so that it can still
+  // connect if the i-frames end while the blade is inside the body
+  if (defender.isInvulnerable()) return;
   if (!attacker.consumeHitToken()) return;
 
   const AttackData& atk = attacker.getCurrentAttack();
@@ -157,6 +161,7 @@ void CombatSystem::resolveHit(CombatComponent& attacker,
   ctx.inReceptiveWindow = defender.isInReceptiveWindow();
   ctx.receptiveType = defender.getReceptiveWindowType();
   ctx.facingAngle = computeFacingAngle(attacker, defender);
+  ctx.defenderFacingAngle = computeFacingAngle(defender, attacker);
   ctx.flags.perilous = attacker.isCurrentHitPerilous();
 
   LOG_INFO("[CombatSystem] {} hit {} with {}",
@@ -168,7 +173,7 @@ void CombatSystem::resolveHit(CombatComponent& attacker,
 
 HitResolution CombatSystem::callLuaResolution(const HitContext& ctx) {
   HitResolution fallback;
-  fallback.type = "hit";
+  fallback.type = (ctx.defenderState == CombatState::Guarding) ? "guard" : "hit";
   fallback.damage = ctx.hit.damage;
 
   if (!m_lua) return fallback;
@@ -185,6 +190,7 @@ HitResolution CombatSystem::callLuaResolution(const HitContext& ctx) {
   ctxTable["inReceptiveWindow"] = ctx.inReceptiveWindow;
   ctxTable["receptiveType"] = receptiveTypeName(ctx.receptiveType); 
   ctxTable["facingAngle"] = ctx.facingAngle; 
+  ctxTable["defenderFacingAngle"] = ctx.defenderFacingAngle;
   ctxTable["perilous"] = ctx.flags.perilous;
 
   auto res = fn(ctxTable);
@@ -194,10 +200,15 @@ HitResolution CombatSystem::callLuaResolution(const HitContext& ctx) {
     return fallback;
   }
 
+  if (res.get_type() != sol::type::table) {
+    LOG_ERROR("[CombatSystem] onHitResolution must return a table, using a plain hit");
+    return fallback;
+  }
+
   sol::table resTable = res;
   HitResolution result;
   result.type = resTable.get_or("type", std::string("hit"));
-  result.damage = resTable.get_or("damage", ctx.hit.damage);
+  result.damage = std::max(0.0f, resTable.get_or("damage", ctx.hit.damage));
   return result;
 }
 
@@ -215,16 +226,17 @@ void CombatSystem::applyResolution(CombatComponent& attacker,
     return;
   }
   
-  if (result.type == "parry_success") {
+  if (result.type == "deflect_success") {
     LOG_INFO("[CombatSystem] Deflect! {} deflected {}", defender.getName(), attacker.getName());
     attacker.notifyHitLanded();
     return;
   }
 
-  // "hit", "guard", "guard_broken" all apply a HitEvent
-  // Phase 13 will split these into distinct paths with proper
-  // guard break logic
+  // "guard" goes through the defender's guard (chip damage, stamina, guard break).
+  // Everything else is a clean hit, even on a guarding defender
   HitEvent appliedHit = ctx.hit;
+  appliedHit.damage = result.damage; // Lua has the last word on damage
+  appliedHit.ignoresGuard = (result.type != "guard");
 
   EventBus::publish(EntityHitEvent{
     .attackerName = attacker.getName(),

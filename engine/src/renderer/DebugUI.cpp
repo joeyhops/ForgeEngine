@@ -71,7 +71,7 @@ void DebugUI::init(GLFWwindow* window) {
   ImGui_ImplOpenGL3_Init("#version 460");
 #endif
 
-  LOG_INFO("[DebugUI] Initialized (F1=Perf F2=Combat F3=Flags F4=Lua F5=AI, F6=AnimGraph, F7=Physics, F8=Socket, F9=Lights | F9=LuaReload grave=cursor)");
+  LOG_INFO("[DebugUI] Initialized (F1=Perf F2=Combat F3=Flags F4=Lua F5=AI, F6=AnimGraph, F7=Physics, F8=Socket, F9=Lights | F10=LuaReload grave=cursor)");
 }
 
 void DebugUI::setLuaState(LuaState* lua) {
@@ -632,10 +632,14 @@ void DebugUI::drawLightEditorPanel() {
     float range = pl.range;
 
     ImGui::Text("Point light %d", i);
-    ImGui::DragFloat3("Pos", pos, 0.1f);
-    ImGui::ColorEdit3("Col", col);
-    ImGui::DragFloat("Intensity", &intensity, 0.05f, 0.0f, 10.0f);
-    ImGui::DragFloat("Range", &range, 0.5f, 0.1f, 100.0f);
+    bool changed = false;
+    changed |= ImGui::DragFloat3("Pos", pos, 0.1f);
+    changed |= ImGui::ColorEdit3("Col", col);
+    changed |= ImGui::DragFloat("Intensity", &intensity, 0.05f, 0.0f, 10.0f);
+    changed |= ImGui::DragFloat("Range", &range, 0.5f, 0.1f, 100.0f);
+
+    if (changed)
+      m_lights->setPointLight(i, { { pos[0], pos[1], pos[2] }, { col[0], col[1], col[2] }, intensity, range });
     ImGui::PopID();
   }
 

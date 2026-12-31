@@ -4,6 +4,7 @@
 #include <glm/mat4x4.hpp>
 
 #include <cstdint>
+#include <deque>
 #include <memory>
 #include <vector>
 
@@ -49,7 +50,7 @@ public:
   int Capacity() const { return (int)m_pool.size(); }
 
 private:
-  std::vector<PoseBuffer> m_pool; // stable storage; never reallocated after first init
+  std::deque<PoseBuffer> m_pool; // grows on exhaustion; push_back never moves existing buffers
   std::vector<PoseBuffer*> m_free; // free-list (LIFO)
   int m_boneCount = 0;
 };
@@ -117,6 +118,10 @@ public:
   // Pass 2 entry points, phase gated roots; mismatched phase is a no-op
   PoseBuffer* ExecutePrePhysicsTasks(TaskIndex root);
   PoseBuffer* ExecutePostPhysicsTasks(TaskIndex root);
+
+  // Drop a task's cached result once its buffer was overwritten or went back to the pool,
+  // so a later consumer re-runs the task instead of reading someone else's pose
+  void Forget(TaskIndex idx);
 
   PoseBuffer* GetResult(TaskIndex idx); // cached buffer for an executed task or null
   void Reset(); // clear the DAG; once per frame before pass 1

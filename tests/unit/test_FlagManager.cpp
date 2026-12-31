@@ -82,7 +82,7 @@ TEST_CASE("FlagManager loading a corrupt file throws std::runtime_error",
 }
 
 TEST_CASE("FlagManager tolerates a save file with a non-numeric key",
-          "[unit][flags][io][!shouldfail][bug:F3]") {
+          "[unit][flags][io][bug:F3]") {
   TempDir dir;
   const auto path = dir.write("odd.json", R"({ "flags": { "10000": true, "abc": true } })");
   FlagManager f;

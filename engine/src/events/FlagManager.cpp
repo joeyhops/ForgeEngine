@@ -4,6 +4,8 @@
 #include <forge/Logger.h>
 
 #include <nlohmann/json.hpp>
+#include <charconv>
+#include <filesystem>
 #include <fstream>
 #include <stdexcept>
 
@@ -72,10 +74,17 @@ void FlagManager::loadFromFile(const std::string& path) {
   }
 
   m_flags.clear();
-  if (j.contains("flags")) {
+  if (j.contains("flags") && j["flags"].is_object()) {
     for (auto& [key, val] : j["flags"].items()) {
-      uint32_t id = static_cast<uint32_t>(std::stoul(key));
-      m_flags[id] = val.get<bool>();
+      // One bad entry costs that entry, not the whole save
+      uint32_t id = 0;
+      const char* end = key.data() + key.size();
+      const auto [ptr, err] = std::from_chars(key.data(), end, id);
+      if (err != std::errc{} || ptr != end || !val.is_boolean()) {
+        LOG_WARN("[Flags] Ignoring malformed entry '{}' in '{}'", key, path);
+        continue;
+      }
+      if (val.get<bool>()) m_flags[id] = true; // false flags aren't stored
     }
   }
 

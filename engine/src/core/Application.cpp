@@ -11,12 +11,22 @@
 #include <GL/glew.h>
 #include <GLFW/glfw3.h>
 
+#include <algorithm>
 #include <chrono>
 #include <stdexcept>
 #include <cstring>
 #include <cassert>
 
 namespace forge {
+
+#ifdef FORGE_DEBUG
+static void GLAPIENTRY onGLMessage(GLenum, GLenum type, GLuint id, GLenum severity,
+                                   GLsizei, const GLchar* message, const void*) {
+  if (severity == GL_DEBUG_SEVERITY_NOTIFICATION) return; // buffer placement chatter
+  if (type == GL_DEBUG_TYPE_ERROR) LOG_ERROR("[GL] {} ({})", message, id);
+  else LOG_WARN("[GL] {} ({})", message, id);
+}
+#endif
 
 // Getters
 PhysicsWorld& Application::getPhysics() { return *m_physics; }
@@ -62,6 +72,9 @@ void Application::initWindow() {
   glfwWindowHint(GLFW_PLATFORM, GLFW_PLATFORM_X11);
 #endif
   glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+#ifdef FORGE_DEBUG
+  glfwWindowHint(GLFW_OPENGL_DEBUG_CONTEXT, GLFW_TRUE);
+#endif
 
   m_window = glfwCreateWindow(m_width, m_height, "Forge Engine", nullptr, nullptr);
   if (!m_window) { glfwTerminate(); throw std::runtime_error("Failed to created window"); }
@@ -71,6 +84,15 @@ void Application::initWindow() {
 
   if (glewInit() != GLEW_OK)
     throw std::runtime_error("Failed to initialize GLEW");
+
+#ifdef FORGE_DEBUG
+  // Null on macOS, which stops at GL 4.1
+  if (glDebugMessageCallback) {
+    glEnable(GL_DEBUG_OUTPUT);
+    glEnable(GL_DEBUG_OUTPUT_SYNCHRONOUS); // so a breakpoint shows the offending call
+    glDebugMessageCallback(onGLMessage, nullptr);
+  }
+#endif
 
   glEnable(GL_DEPTH_TEST);
 
@@ -127,9 +149,13 @@ void Application::run() {
     auto now = std::chrono::high_resolution_clock::now();
     float dt = std::chrono::duration<float>(now - lastTime).count();
     lastTime = now;
+    // A breakpoint, a window drag or a level load must not reach gameplay as one giant
+    // step. The lower bound protects divisions by dt (root motion in applyMovement)
+    dt = std::clamp(dt, k_minFrameDt, k_maxFrameDt);
     m_totalTime += dt;
 
     glfwPollEvents();
+    snapshotKeys();
 
     if (isKeyDown(GLFW_KEY_ESCAPE)) m_running = false;
 
@@ -153,17 +179,20 @@ void Application::run() {
   onShutdown();
 }
 
-bool Application::isKeyDown(int key) const {
-  if (key < 0 || key >= KEY_COUNT) return false;
-  return glfwGetKey(m_window, key) == GLFW_PRESS;
+void Application::snapshotKeys() {
+  static_assert(GLFW_KEY_LAST < KEY_COUNT);
+  m_prevKeys = m_currKeys;
+  // glfwGetKey only accepts named keys, and the first one is SPACE
+  for (int key = GLFW_KEY_SPACE; key <= GLFW_KEY_LAST; ++key)
+    m_currKeys[key] = glfwGetKey(m_window, key) == GLFW_PRESS;
 }
 
-bool Application::isKeyPressed(int key) {
-  if (key < 0 || key >= KEY_COUNT) return false;
-  bool curr = glfwGetKey(m_window, key) == GLFW_PRESS;
-  bool prev = m_prevKeyStates[key] == GLFW_PRESS;
-  m_prevKeyStates[key] = curr ? GLFW_PRESS : GLFW_RELEASE;
-  return curr && !prev;
+bool Application::isKeyDown(int key) const {
+  return key >= 0 && key < KEY_COUNT && m_currKeys[key];
+}
+
+bool Application::isKeyPressed(int key) const {
+  return key >= 0 && key < KEY_COUNT && m_currKeys[key] && !m_prevKeys[key];
 }
 
 }

@@ -59,6 +59,11 @@ void LightEnvironment::addPointLight(const Light& light) {
     m_pointLights[m_pointLightCount++] = light;
 }
 
+void LightEnvironment::setPointLight(int i, const Light& light) {
+  if (i < 0 || i >= m_pointLightCount) return;
+  m_pointLights[i] = light;
+}
+
 void LightEnvironment::clearPointLights() {
   m_pointLightCount = 0;
 }

@@ -4,7 +4,10 @@
 
 #include <forge/AnimGraph.h>
 
+#include "support/TempDir.h"
+
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <vector>
@@ -123,19 +126,38 @@ TEST_CASE("GraphDefinition rejects unreadable input with an error",
 
 // root["nodes"] on a non-const json inserts null, null.size() == 0
 TEST_CASE("GraphDefinition rejects a graph with no nodes array",
-          "[component][anim][loader][!shouldfail][bug:N6]") {
+          "[component][anim][loader][bug:N6]") {
   CHECK(GraphDefinition::LoadFromJson(dataFile("graphs/no_nodes.json")) == nullptr);
 }
 
 // Never call Create() on these definitions: the type table / child indices are
 // broken and Create() would walk off the end of m_nodes (UB, not a test failure)
 TEST_CASE("GraphDefinition rejects unknown node types instead of misaligning its type table",
-          "[component][anim][loader][!shouldfail][bug:A7]") {
+          "[component][anim][loader][bug:A7]") {
   auto def = GraphDefinition::LoadFromJson(dataFile("graphs/unknown_node_type.json"));
   CHECK((def == nullptr || def->m_nodeDefs.size() == def->m_nodeTypeIDs.size()));
 }
 
 TEST_CASE("GraphDefinition rejects child indices that point outside the node array",
-          "[component][anim][loader][!shouldfail][bug:A7]") {
+          "[component][anim][loader][bug:A7]") {
   CHECK(GraphDefinition::LoadFromJson(dataFile("graphs/child_out_of_range.json")) == nullptr);
+}
+
+TEST_CASE("GraphDefinition rejects graphs that Create() or update() could not survive",
+          "[component][anim][loader][bug:A7]") {
+  struct Case { const char* what; const char* nodes; };
+  const Case c = GENERATE(values<Case>({
+    { "blend2d child is not a clip", R"([{"type":"Blend2DNode::Definition","clips":[{"x":0,"z":0,"nodeIndex":1}]},
+        {"type":"Blend1DNode::Definition","thresholds":[0],"childNodeIndices":[2]},{"type":"ClipNode::Definition"}])" },
+    { "threshold count mismatch", R"([{"type":"Blend1DNode::Definition","thresholds":[0,1],"childNodeIndices":[1]},{"type":"ClipNode::Definition"}])" },
+    { "no thresholds key", R"([{"type":"Blend1DNode::Definition","childNodeIndices":[1]},{"type":"ClipNode::Definition"}])" },
+    { "cycle", R"([{"type":"Blend1DNode::Definition","thresholds":[0],"childNodeIndices":[1]},
+        {"type":"Blend1DNode::Definition","thresholds":[0],"childNodeIndices":[0]}])" },
+    { "unknown initial state", R"([{"type":"StateMachineNode::Definition","initialState":"X","states":[{"name":"A","nodeIndex":1}],"transitions":[]},{"type":"ClipNode::Definition"}])" },
+  }));
+  CAPTURE(c.what);
+  TempDir dir;
+  const auto path = dir.write("g.json", std::string(R"({"version":1,"rootNodeIndex":0,"nodes":)") + c.nodes + "}");
+  CHECK(GraphDefinition::LoadFromJson(path) == nullptr);
+  CHECK(LogCapture::contains(spdlog::level::err, "[AnimGraph]"));
 }

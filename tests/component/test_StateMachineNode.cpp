@@ -172,7 +172,7 @@ TEST_CASE("StateMachineNode bool transitions follow the param both ways",
 // evaluateConditions consumes triggers while walking an AND list, so a later
 // failing condition eats the trigger without the transition firing
 TEST_CASE("StateMachineNode keeps a trigger when the rest of an AND-transition fails",
-          "[component][anim][sm][!shouldfail][bug:A4]") {
+          "[component][anim][sm][bug:A4]") {
   SMRig rig({ { "Idle", stateClip("Idle") }, { "Attack", stateClip("Attack") } },
             { transition("Idle", "Attack", 0.0f, { onTrigger("attack"), whenTrue("canAttack") }) });
   rig.ticker.params.setTrigger("attack");
@@ -183,7 +183,7 @@ TEST_CASE("StateMachineNode keeps a trigger when the rest of an AND-transition f
 }
 
 TEST_CASE("StateMachineNode does not let a failed transition steal a later one's trigger",
-          "[component][anim][sm][!shouldfail][bug:A4]") {
+          "[component][anim][sm][bug:A4]") {
   SMRig rig({ { "Idle", stateClip("Idle") }, { "Heavy", stateClip("Heavy") }, { "Light", stateClip("Light") } },
             { transition("Idle", "Heavy", 0.0f, { onTrigger("attack"), whenTrue("charged") }),
               transition("Idle", "Light", 0.0f, { onTrigger("attack") }) });
@@ -196,7 +196,7 @@ TEST_CASE("StateMachineNode does not let a failed transition steal a later one's
 // next frame crosses 1.0 but by then the state is the fading source and
 // MarkTransitionSource hides the event from AnimEventReader
 TEST_CASE("StateMachineNode lets gameplay observe a one-shot authored at a non-looping state's end",
-          "[component][anim][sm][events][!shouldfail][bug:S3-end-event]") {
+          "[component][anim][sm][events][bug:S3-end-event]") {
   auto roll = ClipBuilder("Roll").duration(1.0f).oneShot(AnimEventType::RootMotionEnd, 1.0f).build();
   SMRig rig({ { "Roll", roll, false }, { "Loco", stateClip("Loco") } },
             { transition("Roll", "Loco", 0.25f, { whenFinished() }) });
@@ -209,4 +209,16 @@ TEST_CASE("StateMachineNode lets gameplay observe a one-shot authored at a non-l
     observed = observed || reader.openedType(AnimEventType::RootMotionEnd);
   }
   CHECK(observed);
+}
+
+TEST_CASE("StateMachineNode OR-transition consumes only the trigger that fired it",
+          "[component][anim][sm][bug:A4]") {
+  SMRig rig({ { "Idle", stateClip("Idle") }, { "Attack", stateClip("Attack") } },
+            { transition("Idle", "Attack", 0.0f, { onTrigger("light"), onTrigger("heavy") }, false) });
+  rig.ticker.params.setTrigger("light");
+  rig.ticker.params.setTrigger("heavy");
+  rig.tick();
+  CHECK(rig.state() == "Attack");
+  CHECK_FALSE(rig.ticker.params.hasTrigger("light"));
+  CHECK(rig.ticker.params.hasTrigger("heavy"));
 }

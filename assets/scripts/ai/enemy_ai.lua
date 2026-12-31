@@ -24,7 +24,15 @@ function onAIInit()
   Log.info("Enemy AI Initialized")
 end
 
+-- Called by c++ when the enemy respawns or a level loads
+function onEnemyReset()
+  enraged = false
+  enemyAI:setMoveSpeed(PATROL_SPEED)
+  enemyAI:setChaseSpeed(CHASE_SPEED)
+end
+
 -- Atk selection - Called by c++ when entering attack state
+-- Returns an attack name from the equipped weapon's "attacks" table
 function onChooseAttack()
   local hp = enemyCombat:getHp()
   local maxHp = enemyCombat:getMaxHp()
@@ -41,17 +49,11 @@ function onChooseAttack()
 
   local choice
   if enraged and math.random() < 0.60 then
-    choice = "R2"
+    choice = "r2"
   elseif math.random() < 0.70 then
-    choice = "R1"
+    choice = "r1"
   else
-    choice = "R2"
-  end
-
-  if choice == "R2" then
-    enemyAnim:setTrigger("attackR2")
-  else
-    enemyAnim:setTrigger("attackR1")
+    choice = "r2"
   end
 
   return choice

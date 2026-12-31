@@ -42,6 +42,8 @@ public:
   // Return true and remove trigger - called only once per eval
   bool consumeTrigger(const std::string& k);
 
+  void clearTriggers() { m_triggers.clear(); }
+
   // Peek without consuming
   bool hasTrigger(const std::string& k) const {
     return m_triggers.count(k) > 0;
@@ -181,7 +183,7 @@ public:
   // Injected not owned
   const std::vector<Bone>* m_skeleton = nullptr;
 private:
-  SampledEventRange tickTAEEvents(const UpdateContext& ctx, float prevTime, float curTime);
+  SampledEventRange tickTAEEvents(const UpdateContext& ctx, float prevTime, float curTime, bool wrapped);
   void deactivateAllEvents();
 };
 
@@ -428,7 +430,10 @@ public:
 private:
   int findStateIndex(const std::string& name) const;
   void transitionTo(const std::string& toState, float blendTime, AnimParamTable& params);
-  bool evaluateConditions(const StateMachineNode::TransitionDef& td, AnimParamTable& params) const;
+  bool conditionMet(const TransitionConditionDef& cond, const TransitionDef& td,
+                    const AnimParamTable& params) const;
+  bool evaluateConditions(const TransitionDef& td, const AnimParamTable& params) const;
+  void consumeTriggers(const TransitionDef& td, AnimParamTable& params) const;
   UpdateResult updateInternal(const UpdateContext& ctx, const SyncTrackTimeRange* range);
 };
 

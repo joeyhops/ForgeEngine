@@ -22,7 +22,8 @@ add_custom_command(
           --compile-db ${CMAKE_BINARY_DIR}/compile_commands.json
           --headers ${REFLECT_HEADERS}
           --output-dir ${GENERATED_DIR}
-  DEPENDS ${REFLECT_HEADERS}
+          --strict
+  DEPENDS ${REFLECT_HEADERS} forge-reflect
   COMMENT "ForgeReflect: generating type registration code"
   VERBATIM
 )

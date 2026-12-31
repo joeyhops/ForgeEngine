@@ -28,7 +28,7 @@ namespace detail {
 
 template<typename T>
 constexpr std::string_view raw_sig() noexcept {
-#if defined(_MSC_Ver)
+#if defined(_MSC_VER)
   return __FUNCSIG__;
 #else
   return __PRETTY_FUNCTION__;
@@ -42,7 +42,11 @@ constexpr std::string_view extract_name() noexcept {
   constexpr std::string_view needle = "raw_sig<";
   constexpr auto prefix = sig.find(needle) + needle.size();
   constexpr auto suffix = sig.rfind(">(");
-  return sig.substr(prefix, suffix - prefix);
+  std::string_view name = sig.substr(prefix, suffix - prefix);
+  // MSVC spells the kind of type out: "struct forge::AnimEvent"
+  for (std::string_view kind : { "struct ", "class ", "enum " })
+    if (name.starts_with(kind)) { name.remove_prefix(kind.size()); break; }
+  return name;
 #else
   constexpr auto prefix = sig.find("T = ") + 4;
   constexpr auto semi = sig.find(';', prefix);

@@ -127,7 +127,7 @@ TEST_CASE("CombatComponent guard breaks when a block costs more stamina than rem
 // Guard branch subtracts chip damage with no clamp and no death check, leaving
 // a "guarding zombie" at negative hp that CombatSystem no longer targets
 TEST_CASE("CombatComponent chip damage that empties hp while guarding kills",
-          "[component][combat][guard][!shouldfail][bug:N3]") {
+          "[component][combat][guard][bug:N3]") {
   CombatComponent c("fighter", 50.0f, 100.0f, 50.0f);
   int deaths = 0;
   c.onDeath = [&] { ++deaths; };
@@ -175,7 +175,7 @@ TEST_CASE("CombatComponent refuses attacks without stamina or outside Idle",
 
 // Looks for uppercase "R2" but weapon and bare-hand attacks are named "r2"
 TEST_CASE("CombatComponent heavy attacks from attack data write the attackR2 trigger",
-          "[component][combat][attack][!shouldfail][bug:N7]") {
+          "[component][combat][attack][bug:N7]") {
   AnimParamTable params;
   CombatComponent c("fighter", 100.0f, 100.0f, 50.0f);
   c.setParamTable(&params);
@@ -304,10 +304,37 @@ TEST_CASE("CombatComponent RecoveryBegin moves an attacking combatant into Recov
 }
 
 TEST_CASE("CombatComponent hits landing inside an IFrame window deal no damage",
-          "[component][combat][iframe][!shouldfail][bug:G2]") {
+          "[component][combat][iframe][bug:G2]") {
   AnimatedFighter f(ClipBuilder("roll").duration(1.0f).window(AnimEventType::IFrame, 0.0f, 0.6f).build());
   f.step();
   REQUIRE(countEvents(f.animator.sampledEvents(), AnimEventType::IFrame) == 1);
   f.combat.applyHit(hit(40.0f, 10.0f));
   CHECK(f.combat.getHp() == 100.0f);
+}
+
+TEST_CASE("CombatComponent update without an animator is safe",
+          "[component][combat][bug:N2]") {
+  CombatComponent c("prop", 100.0f, 100.0f, 50.0f);
+  c.update(0.016f);
+  CHECK_FALSE(c.hasActiveHitbox());
+}
+
+TEST_CASE("CombatComponent script damage ignores i-frames",
+          "[component][combat][iframe][bug:G2]") {
+  AnimatedFighter f(ClipBuilder("roll").duration(1.0f).window(AnimEventType::IFrame, 0.0f, 0.6f).build());
+  f.step();
+  REQUIRE(f.combat.isInvulnerable());
+  f.combat.takeDamage(40.0f);
+  CHECK(f.combat.getHp() == 60.0f);
+}
+
+TEST_CASE("CombatComponent revive drops triggers set before death",
+          "[component][combat]") {
+  AnimParamTable params;
+  CombatComponent c("fighter", 100.0f, 100.0f, 50.0f);
+  c.setParamTable(&params);
+  params.setTrigger("attackR1");
+  c.applyHit(hit(500.0f));
+  c.revive();
+  CHECK_FALSE(params.hasTrigger("attackR1"));
 }

@@ -97,7 +97,8 @@ TriggerVolume::~TriggerVolume() {
 void TriggerVolume::update() {
   if (!m_enabled) return;
 
-  bool nowOverlapping = (m_ghost->getOverlappingPairCache()->getNumOverlappingPairs() > 0);
+  // Only characters count. The pair cache also holds props and other triggers
+  bool nowOverlapping = false;
 
   for (int i = 0; i < m_ghost->getNumOverlappingObjects(); i++) {
     btCollisionObject* obj = m_ghost->getOverlappingObject(i);

@@ -7,6 +7,8 @@
 #include <nlohmann/json.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+
+#include <filesystem>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 using namespace forge;
@@ -63,7 +65,7 @@ TEST_CASE("TAESerialization round-trips every event type except RecoveryBegin",
 // RecoveryBegin is missing from both string tables: saves as "SpawnHitbox" via
 // the switch fall-through, and "RecoveryBegin" loads as SpawnHitbox
 TEST_CASE("TAESerialization round-trips RecoveryBegin",
-          "[component][tae][io][!shouldfail][bug:N1]") {
+          "[component][tae][io][bug:N1]") {
   TempDir dir;
   const auto path = dir.file("recovery.tae.json");
   TAESerialization::save(path, clipWith({ makeEvent(AnimEventType::RecoveryBegin, 0.6f, 0.6f) }));
@@ -127,16 +129,16 @@ TEST_CASE("TAESerialization round-trips root-motion settings",
   CHECK(extractY);
 }
 
-// load() never reports an empty rootBone and AssetManager enables root motion
-// whenever rootBone is non-empty, so every clip with a sidecar is root-motion enabled
-TEST_CASE("TAESerialization reports rootBone 'root' when the sidecar names none",
-          "[component][tae][io][characterization]") {
+// AssetManager enables root motion whenever rootBone is non-empty, so a sidecar that
+// never mentions a root bone must not report one
+TEST_CASE("TAESerialization reports no rootBone when the sidecar names none",
+          "[component][tae][io]") {
   TempDir dir;
   const auto path = dir.write("bare.tae.json", R"({ "events": [] })");
-  std::string rootBone;
+  std::string rootBone = "stale";
   bool extractY = true;
   TAESerialization::load(path, rootBone, extractY);
-  CHECK(rootBone == "root");
+  CHECK(rootBone.empty());
   CHECK_FALSE(extractY);
 }
 
@@ -201,10 +203,20 @@ TEST_CASE("TAESerialization load fails soft on missing and malformed files",
 
 // save() logs the open failure, then writes into the dead stream and logs "Saved"
 TEST_CASE("TAESerialization never reports a failed save as successful",
-          "[component][tae][io][!shouldfail][bug:T1]") {
+          "[component][tae][io][bug:T1]") {
   TempDir dir;
   TAESerialization::save(dir.file("missing_dir/x.tae.json"),
                          clipWith({ makeEvent(AnimEventType::IFrame, 0.1f, 0.2f) }));
   REQUIRE(LogCapture::contains(spdlog::level::err, "Could not write"));
   CHECK_FALSE(LogCapture::contains(spdlog::level::info, "[TAE] Saved"));
+}
+
+TEST_CASE("TAESerialization save replaces the file and leaves no temp file behind",
+          "[component][tae][io][bug:T1]") {
+  TempDir dir;
+  const auto path = dir.write("x.tae.json", "old");
+  REQUIRE(TAESerialization::save(path, clipWith({ makeEvent(AnimEventType::IFrame, 0.1f, 0.2f) })));
+  CHECK(TAESerialization::load(path).size() == 1);
+  CHECK_FALSE(std::filesystem::exists(path + ".tmp"));
+  CHECK_FALSE(TAESerialization::save(dir.file("missing_dir/x.tae.json"), clipWith({})));
 }

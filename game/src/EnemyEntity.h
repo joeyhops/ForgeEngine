@@ -30,7 +30,7 @@ public:
              forge::DebugUI& debugUI);
   void teardown();
 
-  void reset();
+  void reset(forge::LuaState& lua);
 
   forge::SkinnedModelData skinnedModel;
   std::unique_ptr<forge::Transform> transform;
@@ -41,8 +41,8 @@ public:
   std::unique_ptr<forge::Animator> animator;
   forge::ModelData weaponModel;
 
-  bool active;
-  bool respawns;
+  bool active = false;
+  bool respawns = true;
   int deathFlag = -1;
 
   glm::vec3 spawnPos = { 0.0f, 0.0f, -4.0f };
