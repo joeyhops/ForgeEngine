@@ -41,6 +41,8 @@ static const char* receptiveTypeName(forge::ReceptiveHitWindowType t) {
 }
 
 void CombatSystem::registerCombatant(CombatComponent* component) {
+  if (std::find(m_combatants.begin(), m_combatants.end(), component) != m_combatants.end())
+    return;
   m_combatants.push_back(component);
   LOG_INFO("[CombatSystem] Registered: {}", component->getName());
 }
@@ -55,9 +57,10 @@ void CombatSystem::unregisterCombatant(CombatComponent* component) {
 // Update - Main hit detection loop
 
 void CombatSystem::update(float dt) {
-  // update all components first
+  // advance all FSM before resolving anything, so a hit never depends on
+  // which combatant was registered first
   for (auto* c : m_combatants)
-    c->update(dt);
+    c->tick(dt);
 
   // Now resolve hits
   // For each attacker with an active hitbox, check all other combatants

@@ -1,9 +1,14 @@
 #pragma once
+#include "PlayerMotion.h"
+#include "PlayerControllerSystem.h"
+
 #include <forge/Animator.h>
 #include <forge/AssetManager.h>
 #include <forge/CharacterController.h>
 #include <forge/CombatComponent.h>
 #include <forge/EquipmentComponent.h>
+#include <forge/EntitySystem.h>
+#include <forge/LockOn.h>
 #include <forge/Transform.h>
 
 #include <glm/glm.hpp>
@@ -18,6 +23,7 @@ namespace forge {
   class LuaState;
   class CombatSystem;
   class DebugUI;
+  class ThirdPersonCamera;
 }
 
 enum class DodgeDir {
@@ -36,9 +42,9 @@ enum class DodgeDir {
 // torn down in onShutdown(). setup() is called from onInit()
 // once engine systems are alive and asset root is set
 //
-// Components are public by design. ForgeGame retains autority over
-// update order and calls into the components directly each frame
-class PlayerEntity {
+// Components are public by design. Per-frame behaviour lives in the systems
+// added by wireSystems(), and that function is where their order is decided
+class PlayerEntity : public forge::Entity {
 public:
   PlayerEntity() = default;
 
@@ -50,6 +56,16 @@ public:
              forge::LuaState& lua,
              forge::CombatSystem& combat,
              forge::DebugUI& debugUI);
+
+  // Adds this entities systems. Call once after setup().
+  void wireSystems(const PlayerControllerSystem::Deps& deps, forge::ThirdPersonCamera& camera);
+
+  // Override everything a clip can turn on and an interruption can leave on:
+  // root motion override, zero gravity, input lock
+  void releaseAnimLatches();
+
+  //Back to a clean, living, controllable state standing at footPos
+  void resetForRespawn(const glm::vec3& footPos);
 
   // Release resources
   void teardown();
@@ -67,5 +83,11 @@ public:
 
   glm::quat dodgeFacingQuat = glm::quat(1.0f, 0.0f, 0.0f, 0.0f); // Identity
   bool inputLocked = false;
+
+  PlayerMotion motion;
+  forge::LockOnState lockOn;
+
+  static constexpr glm::vec3 k_modelForward = { 0.0f, 0.0f, 1.0f }; // the way the mesh looks at rest
+  static constexpr float k_gravity = -20.0f;
 
 };

@@ -1,5 +1,8 @@
 #include "EnemyEntity.h"
 
+#include <forge/AISystem.h>
+#include <forge/AnimationSystem.h>
+#include <forge/CharacterSyncSystem.h>
 #include <forge/CombatSystem.h>
 #include <forge/DebugUI.h>
 #include <forge/EventBus.h>
@@ -13,7 +16,6 @@
 
 void EnemyEntity::setup(forge::PhysicsWorld& physics,
                          forge::LuaState& lua,
-                         forge::CombatSystem& combat,
                          forge::DebugUI& debugUI)
 {
   using namespace forge;
@@ -90,7 +92,6 @@ void EnemyEntity::setup(forge::PhysicsWorld& physics,
     }
   };
 
-  combat.registerCombatant(this->combat.get());
   this->combat->setGhostObject(controller->getGhostObject());
 
   auto& L = lua.get();
@@ -105,6 +106,25 @@ void EnemyEntity::setup(forge::PhysicsWorld& physics,
 //  debugUI.registerEquipmentComponent(equipment.get());
 
   LOG_INFO("[Enemy] ready - skeleton: {} bones", skinnedModel.skeleton.size());
+}
+
+void EnemyEntity::wireSystems(const forge::Transform& target, forge::LuaState& lua) {
+  using namespace forge;
+
+  auto& brain = AddSystem<AISystem>(*ai, *transform, *controller, *animator, target);
+  brain.onUpdated = [&lua](float dt) { lua.callFunction("onAIUpdate", dt); };
+
+  AddSystem<AnimationSystem>(*animator);
+
+  AddSystem<CharacterSyncSystem>(CharacterSyncSystem::Refs{
+    *controller, *transform, *animator, *equipment, *combat, skinnedModel
+  });
+}
+
+void EnemyEntity::setActive(bool on, forge::CombatSystem& combatSystem) {
+  active = on;
+  if (on) combatSystem.registerCombatant(combat.get());
+  else combatSystem.unregisterCombatant(combat.get());
 }
 
 void EnemyEntity::teardown() {}

@@ -1,5 +1,6 @@
 #pragma once
 #include "forge/CombatComponent.h"
+#include <forge/EntitySystem.h>
 #include <forge/AttackData.h>
 
 #include <vector>
@@ -32,10 +33,15 @@ struct HitResolution {
   float damage = 0.0f;
 };
 
-class CombatSystem {
+// The only place hits are resolved. We expect every combatant to have sampled
+// its events and built its capsules already this frame (CharacterSyncSystem)
+class CombatSystem : public IEntitySystem {
 public:
   CombatSystem() = default;
 
+  const char* Name() const override { return "Combat"; }
+  bool WantsStage(UpdateStage stage) const override { return stage == UpdateStage::PostPhysics; }
+  void UpdateSystem(UpdateStage, float dt) override { update(dt); }
   void setLuaState(LuaState* lua) { m_lua = lua; }
 
   // Register a combatant - must be called before update

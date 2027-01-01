@@ -1,6 +1,8 @@
 #pragma once
 #include <glm/glm.hpp>
 
+#include <optional>
+
 namespace forge {
 
 class Camera;
@@ -33,8 +35,9 @@ public:
 
   void update(const glm::vec3& playerPos);
 
-  void setLockOnTarget(const glm::vec3* targetPos);
-  bool isLockedOn() const { return m_lockTarget != nullptr; }
+  void setLockOnTarget(const glm::vec3& targetPos);
+  void clearLockOnTarget();
+  bool isLockedOn() const { return m_lockTarget.has_value(); }
 
   // Camera relative horizontal vectors - used by handleInput so WASD moves
   // relative to the camera's direction, not world axes
@@ -70,7 +73,7 @@ private:
   static constexpr float k_minDistance = 0.5f;
 
   // lock on state
-  const glm::vec3* m_lockTarget = nullptr;
+  std::optional<glm::vec3> m_lockTarget;
   float m_lockYaw = 180.0f;
 
   // Camera shake

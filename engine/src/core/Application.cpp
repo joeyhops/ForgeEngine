@@ -1,3 +1,4 @@
+#include "forge/SystemScheduler.h"
 #include <forge/Application.h>
 #include <forge/Logger.h>
 #include <forge/PhysicsWorld.h>
@@ -7,6 +8,7 @@
 #include <forge/DebugUI.h>
 #include <forge/Renderer.h>
 #include <forge/DebugDraw.h>
+#include <forge/PhysicsSystem.h>
 
 #include <GL/glew.h>
 #include <GLFW/glfw3.h>
@@ -34,6 +36,7 @@ LuaState& Application::getLua() { return *m_lua; }
 CombatSystem& Application::getCombat() { return *m_combat; }
 FlagManager& Application::getFlags() { return *m_flags; }
 DebugUI& Application::getDebugUI() { return *m_debugUI; }
+PhysicsSystem& Application::getPhysicsSystem() { return *m_physicsSystem; }
 
 Renderer& Application::getRenderer() {
   assert(m_renderer && "getRenderer() called before initRenderer()");
@@ -109,6 +112,10 @@ void Application::initSystems() {
   m_combat->setLuaState(m_lua.get());
   m_flags = std::make_unique<FlagManager>();
 
+  m_physicsSystem = std::make_unique<PhysicsSystem>(*m_physics);
+  m_scheduler.AddWorldSystem(*m_physicsSystem, k_orderPhysics);
+  m_scheduler.AddWorldSystem(*m_combat, k_orderCombat);
+
   // ImGui - must come after OpenGL context is live (initWindow has ran)
   m_debugUI = std::make_unique<DebugUI>();
   m_debugUI->init(m_window);
@@ -132,6 +139,7 @@ void Application::shutdownSystems() {
   // Shutdown order matters - Lua first (Lua may reference other systems)
   m_lua.reset();
   m_combat.reset();
+  m_physicsSystem.reset();
   m_physics.reset();
   m_flags.reset();
   m_renderer.reset();
@@ -143,6 +151,7 @@ void Application::shutdownSystems() {
 void Application::run() {
   // Call init where it is actually initialized
   onInit();
+  m_scheduler.FlushLifecycle();
   auto lastTime = std::chrono::high_resolution_clock::now();
 
   while (m_running && !glfwWindowShouldClose(m_window)) {
@@ -165,6 +174,7 @@ void Application::run() {
       continue;
     }
     onUpdate(dt);
+    m_scheduler.RunFrame(dt);
 
     // build ImGui panels for this frame (must come before onRender so
     // the game can push its own panels in onRender if needed later)

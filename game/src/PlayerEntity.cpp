@@ -1,7 +1,12 @@
 #include "PlayerEntity.h"
+#include "PlayerMotorSystem.h"
+
 #include "forge/AssetManager.h"
 
+#include <forge/AnimationSystem.h>
 #include <forge/CombatSystem.h>
+#include <forge/CameraSystem.h>
+#include <forge/CharacterSyncSystem.h>
 #include <forge/DebugUI.h>
 #include <forge/EventBus.h>
 #include <forge/Events.h>
@@ -84,6 +89,47 @@ void PlayerEntity::setup(forge::PhysicsWorld& physics,
   debugUI.registerEquipmentComponent(this->equipment.get());
 
   LOG_INFO("[Player] ready - skeleton: {} bones", skinnedModel.skeleton.size());
+}
+
+// Order matters: within a stage, systems run in the order they are added here.
+void PlayerEntity::wireSystems(const PlayerControllerSystem::Deps& deps,
+                               forge::ThirdPersonCamera& camera) {
+  using namespace forge;
+
+  AddSystem<PlayerControllerSystem>(*this, deps);         // Pre:  input -> intent
+
+  auto& animation = AddSystem<AnimationSystem>(*animator); // Pre + Post
+  animation.SetGates(static_cast<GateMask>(
+    k_gateRunOnly | GateBit(FrameGate::Sequence)));       // keep dying!
+
+  AddSystem<PlayerMotorSystem>(*this);                    // Pre:  intent or root motion -> capsule
+
+  AddSystem<CharacterSyncSystem>(CharacterSyncSystem::Refs{
+    *controller, *transform, *animator, *equipment, *combat, skinnedModel
+  });                                                     // Post: capsule -> weapon -> hitbox
+
+  auto& follow = AddSystem<CameraSystem>(camera, *transform, lockOn); // FrameEnd
+  follow.SetGates(static_cast<GateMask>(
+    k_gateRunOnly | GateBit(FrameGate::HitStop)));        // the world freezes, the camera does not
+}
+
+void PlayerEntity::releaseAnimLatches() {
+  motion.rmOverride = false;
+  motion.rmScale = 1.0f;
+  motion.rmAxes = { true, false, true };
+  controller->setGravity(k_gravity);
+  inputLocked = false;
+}
+
+void PlayerEntity::resetForRespawn(const glm::vec3& footPos) {
+  combat->revive();
+  releaseAnimLatches(); // before the warp, so gravity is back when the capsule settles
+  controller->warpAndSettle(footPos);
+
+  motion = PlayerMotion{};
+  motion.facingTarget = forward; // don't spin round on the first frame back
+  dodgeFacingQuat = transform->getRotation();
+  lockOn.Release();
 }
 
 void PlayerEntity::teardown() {} 

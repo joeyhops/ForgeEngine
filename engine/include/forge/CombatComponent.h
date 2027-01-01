@@ -47,8 +47,17 @@ public:
   CombatComponent(const std::string& ownerName,
                   float maxHp, float maxStamina, float maxPoise);
 
-  // Called every frame from CombatSystem
-  void update(float dt);
+  //Per-frame work in order that it must happen:
+  //  1. sampleEvents() read this frames animation events (hitbox, windows)
+  //  2. buildWorldCapsules() place the active hitbox on the weapoon
+  //  3. tick(dt) advance the FSM and timers
+  //CharacterSyncSystem does 1 and 2 per-entity, CombatSystem does 3 for 
+  //everyone and then resolves hits
+  void sampleEvents();
+  void buildWorldCapsules(const glm::mat4& weaponWorld);
+  void tick(float dt);
+
+  void update(float dt) { sampleEvents(); tick(dt); }
 
   // Animation wiring
   // Set once in ForgeGame::setupPlayer/setupEnemy so CombatComponent can

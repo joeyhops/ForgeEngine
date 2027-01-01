@@ -40,6 +40,7 @@ set(FORGE_TEST_UNIT
   unit/test_FlagManager.cpp
   unit/test_RootMotionPayload.cpp
   unit/test_InputBuffer.cpp
+  unit/test_SystemScheduler.cpp
 )
 
 set(FORGE_TEST_COMPONENT

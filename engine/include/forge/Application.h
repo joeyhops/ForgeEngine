@@ -1,4 +1,6 @@
 #pragma once
+#include <forge/SystemScheduler.h>
+
 #include <bitset>
 #include <memory>
 struct GLFWwindow;
@@ -6,6 +8,7 @@ struct GLFWwindow;
 namespace forge {
 
 class PhysicsWorld;
+class PhysicsSystem;
 class LuaState;
 class CombatSystem;
 class FlagManager;
@@ -32,6 +35,8 @@ public:
   FlagManager& getFlags(); 
   DebugUI& getDebugUI();
   Renderer& getRenderer();
+  SystemScheduler& getScheduler() { return m_scheduler; }
+  PhysicsSystem& getPhysicsSystem();
 
   GLFWwindow* getWindow() const; 
   int getWidth() const; 
@@ -45,7 +50,9 @@ public:
 protected:
   // Override these in actual game
   virtual void onInit() = 0; // Setup scene, entities, scripts
-  virtual void onUpdate(float dt) = 0; // Per-frame game logic
+  // Once per rendered frame, before staged systems; Only for tools
+  // Gameplay belongs in systems.
+  virtual void onUpdate(float /*dt*/) {} 
   virtual void onRender() = 0; // Submit draw calls
   virtual void onShutdown() = 0; // Release game resources
 
@@ -77,6 +84,8 @@ private:
   std::unique_ptr<FlagManager> m_flags;
   std::unique_ptr<DebugUI> m_debugUI;
   std::unique_ptr<Renderer> m_renderer;
+  std::unique_ptr<PhysicsSystem> m_physicsSystem;
+  SystemScheduler m_scheduler;
 };
 
 }

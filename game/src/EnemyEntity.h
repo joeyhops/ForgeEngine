@@ -4,6 +4,7 @@
 #include <forge/AssetManager.h>
 #include <forge/CharacterController.h>
 #include <forge/CombatComponent.h>
+#include <forge/EntitySystem.h>
 #include <forge/EquipmentComponent.h>
 #include <forge/Transform.h>
 
@@ -20,15 +21,22 @@ namespace forge {
   class DebugUI;
 }
 
-class EnemyEntity {
+class EnemyEntity : public forge::Entity {
 public:
   EnemyEntity() = default;
 
+  bool IsActive() const override{ return active; }
+
   void setup(forge::PhysicsWorld& physics,
              forge::LuaState& lua,
-             forge::CombatSystem& combat,
              forge::DebugUI& debugUI);
   void teardown();
+
+  // Adds this entities systems. Call once after setup()
+  void wireSystems(const forge::Transform& target, forge::LuaState& lua);
+
+  // the only way to set active
+  void setActive(bool on, forge::CombatSystem& combatSystem);
 
   void reset(forge::LuaState& lua);
 

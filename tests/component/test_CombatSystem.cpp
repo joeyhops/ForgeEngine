@@ -1,3 +1,4 @@
+#include "forge/AttackData.h"
 #include "support/AnimTestUtils.h"
 #include "support/LogCapture.h"
 
@@ -11,6 +12,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+
+#include <glm/gtc/matrix_transform.hpp>
 
 #include <vector>
 
@@ -38,7 +41,6 @@ struct CombatRig {
     defenderAnim.setPreviewClip(ClipBuilder("stand").duration(1.0f).build(), true);
 
     attacker.setAnimator(&attackerAnim);
-    // Required even for the defender: update() dereferences m_animator unconditionally (N2)
     defender.setAnimator(&defenderAnim);
 
     attacker.setWorldData({ 0.0f, 0.0f, -1.0f }, { 0.0f, 0.0f, 1.0f });
@@ -52,6 +54,8 @@ struct CombatRig {
   void step() {
     attackerAnim.update(kDt);
     defenderAnim.update(kDt);
+    attacker.sampleEvents();
+    defender.sampleEvents();
     attacker.setWorldCapsules(weapon);
     system.update(kDt);
   }
@@ -75,6 +79,32 @@ TEST_CASE("CombatSystem damages an overlapped defender once per active window",
   for (int i = 0; i < 5; ++i) rig.step();
   CHECK(rig.defender.getHp() == 1000.0f - kBaseDamage);
   CHECK(rig.attacker.getHitFlash());
+}
+
+TEST_CASE("A hitbox can land on its first active frame, at this frames weapon position",
+          "[component][combat][geometry][bug:C3]") {
+  CombatRig rig;
+  // Hitbox along local X, from -0.5 to 0.5
+  rig.attackerAnim.setPreviewClip(
+    ClipBuilder("swing").duration(2.0f)
+      .hitbox(0.0f, 2.0f, { CapsuleSegment { { -0.5f, 0.0f, 0.0f }, { 0.5f, 0.0f, 0.0f }, 0.1f } })
+    .build(), true);
+  REQUIRE(rig.attacker.tryAttack(AttackData{}));
+
+  // Weapon held 1m up, through the defenders chest
+  const glm::mat4 weaponWorld = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+
+  rig.attackerAnim.update(CombatRig::kDt);
+  rig.defenderAnim.update(CombatRig::kDt);
+  rig.attacker.sampleEvents();
+  rig.defender.sampleEvents();
+  rig.attacker.buildWorldCapsules(weaponWorld);
+
+  REQUIRE(rig.attacker.getWorldCapsules().size() == 1);
+  CHECK(rig.attacker.getWorldCapsules()[0].worldP0.y == 1.0f);
+
+  rig.system.update(CombatRig::kDt);
+  CHECK(rig.defender.getHp() < 1000.0f);
 }
 
 // Defender body: segment y in [0.3, 1.5] at the origin, radius 0.3

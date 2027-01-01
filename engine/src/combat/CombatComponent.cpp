@@ -167,7 +167,7 @@ void CombatComponent::setupFSM() {
 }
 
 // Update
-void CombatComponent::update(float dt) {
+void CombatComponent::sampleEvents() {
   // No animator (a unit test, a prop with hp) simply means no events
   static const SampledEventsBuffer k_noEvents;
   const SampledEventsBuffer& events = m_animator ? m_animator->sampledEvents() : k_noEvents;
@@ -206,7 +206,23 @@ void CombatComponent::update(float dt) {
   // RecoveryBegin: one-shot -> present exactly the crossing frame
   if (m_events.activeType(AnimEventType::RecoveryBegin) && m_fsm.isIn(CombatState::Attacking))
     m_fsm.transition(CombatState::Recovering);
+}
 
+void CombatComponent::buildWorldCapsules(const glm::mat4& weaponWorld) {
+  m_worldCapsules.clear();
+  if (!m_hitboxActive || getAttackPhase() == AttackPhase::None) return;
+  
+  m_worldCapsules.reserve(m_localCapsules.size());
+  for (const auto& seg : m_localCapsules) {
+    m_worldCapsules.push_back({
+      glm::vec3(weaponWorld * glm::vec4(seg.localP0, 1.0f)),
+      glm::vec3(weaponWorld * glm::vec4(seg.localP1, 1.0f)),
+      seg.radius
+    });
+  }
+}
+
+void CombatComponent::tick(float dt) {
   if (!isAlive()) return;
   m_fsm.update(dt);
   if (m_hitFlash) {

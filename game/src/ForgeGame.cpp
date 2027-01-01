@@ -1,4 +1,6 @@
 #include "ForgeGame.h"
+#include "SystemOrder.h"
+#include "GameFlowSystem.h"
 
 #include <forge/AssetManager.h>
 #include <forge/Logger.h>
@@ -17,7 +19,6 @@
 #include <forge/Renderer.h>
 #include <forge/Material.h>
 #include <forge/map/MapScene.h>
-#include <forge/RootMotionPayload.h>
 
 #include <GL/glew.h>
 #include <GLFW/glfw3.h>
@@ -60,7 +61,7 @@ void ForgeGame::onInit() {
 
   m_player.setup(getPhysics(), getLua(), getCombat(), getDebugUI());
   m_player.combat->setBodyCapsule(0.3f, 0.9f);
-  m_enemy.setup(getPhysics(), getLua(), getCombat(), getDebugUI());
+  m_enemy.setup(getPhysics(), getLua(), getDebugUI());
   m_enemy.combat->setBodyCapsule(0.3f, 0.75f);
 
   // Wrapped here, once. setupLevel() can run many times
@@ -85,31 +86,9 @@ void ForgeGame::onInit() {
 
   setupLevel(m_initialMap);
   setupScripts();
+  setupSystems();
 
-  forge::EventBus::subscribe<forge::EntityHitEvent>([this](const forge::EntityHitEvent& e) {
-    bool playerWasHit = (e.defenderName == "player");
-    bool heavyHit = (e.damage >= 150.0f);
-
-    float stopDuration = heavyHit ? k_hitStopHeavy : k_hitStopLight;
-    m_hitStopTimer = std::max(m_hitStopTimer, stopDuration);
-
-    if (playerWasHit)
-      m_hitFlashAlpha = 1.0f;
-
-    if (heavyHit) {
-      m_shakeTimer = k_shakeDuration;
-      m_shakeMagnitude = k_shakeMag;
-    }
-
-    glm::vec3 spawnPos = e.hitPosition + glm::vec3(0.0f, 1.2f, 0.0f);
-    m_damageNumbers.push_back({
-      spawnPos,
-      e.damage,
-      k_damNumberLifetime,
-      heavyHit 
-    });
-  });
-  forge::EventBus::subscribe<forge::RestEvent>([this](const forge::RestEvent& e) {
+  m_restSubscription = forge::EventBus::subscribeScoped<forge::RestEvent>([this](const forge::RestEvent& e) {
     for (const auto& bf : m_bonfires) {
       if (bf.bonfireId == e.bonfireId) {
         m_lastBonfirePos = bf.position;
@@ -120,11 +99,42 @@ void ForgeGame::onInit() {
   });
 
   // Trigger targets, the locked fog gate and Lua's own Events.publish all end up in Lua
-  forge::EventBus::subscribe<forge::ScriptEvent>([this](const forge::ScriptEvent& e) {
+  m_scriptSubscription = forge::EventBus::subscribeScoped<forge::ScriptEvent>([this](const forge::ScriptEvent& e) {
     getLua().callFunction("onScriptEvent", e.name, e.data);
   });
 
   LOG_INFO("[Game] init complete");
+}
+
+void ForgeGame::setupSystems() {
+  m_player.wireSystems(
+    PlayerControllerSystem::Deps{
+      m_input, m_buffer, m_enemy, m_tuning
+    },
+    *m_tpCamera);
+  m_enemy.wireSystems(*m_player.transform, getLua());
+
+  getScheduler().RegisterEntity(m_player);
+  getScheduler().RegisterEntity(m_enemy);
+
+  addWorldSystem<LevelLoadSystem>(order::LevelLoad, [this] { applyPendingLevel(); });
+  addWorldSystem<CameraShakeSystem>(order::CameraShake, *m_tpCamera);
+  m_hitFlash = addWorldSystem<HitFlashSystem>(order::HitFlash);
+  m_gameFlow = addWorldSystem<GameFlowSystem>(
+    order::GameFlow, getScheduler(), *m_player.combat, [this] { respawnPlayer(); });
+  m_damageNumbers = addWorldSystem<DamageNumberSystem>(order::DamageNumbers);
+  addWorldSystem<InputSystem>(order::Input, InputSystem::Deps{
+    m_input, m_buffer, getWindow(), *m_tpCamera, m_player, getScheduler() });
+  addWorldSystem<LookSystem>(order::Look, LookSystem::Deps{
+    m_input, m_buffer, *m_tpCamera, getDebugUI(), getWindow() });
+
+  addWorldSystem<TriggerSystem>(order::Triggers, LevelTriggers{
+    m_triggerVolumes, m_bonfires, m_mapEntities, m_weaponPickups });
+  addWorldSystem<CombatScriptSystem>(order::CombatScript, getLua(), m_input, m_buffer);
+  addWorldSystem<QuestScriptSystem>(order::QuestScript, getLua());
+  addWorldSystem<InteractionSystem>(order::Interaction, InteractionSystem::Deps{
+    m_buffer, m_player, m_bonfires, m_weaponPickups, getFlags(), getLua(), k_saveFilePath });
+  m_hitboxTrails = addWorldSystem<HitboxTrailSystem>(order::HitboxTrails, m_player, m_enemy);
 }
 
 void ForgeGame::initHUD() {
@@ -424,9 +434,8 @@ void ForgeGame::setupLevel(const std::string& levelName) {
     throw std::runtime_error("[Game] Failed to load level map: " + mapPath);
   }
   m_levelData = std::move(levelData);
-  m_enemy.active = false;
-  m_lockedOn = false;
-  m_tpCamera->setLockOnTarget(nullptr);
+  m_enemy.setActive(false, getCombat());
+  m_player.lockOn.Release();
 
   m_mapScene = std::make_unique<forge::MapScene>();
   m_mapEntities.clear(); // Clear entities from previous level
@@ -472,8 +481,8 @@ void ForgeGame::setupLevel(const std::string& levelName) {
         m_player.forward = glm::normalize(glm::vec3(sinf(rad), 0.0f, cosf(rad)));
         m_player.transform->setEulerAngles({ 0.0f, ent.angle, 0.0f });
       }
-      // applyMovement() turns toward this every frame, so it has to match the spawn angle
-      m_facingTarget = m_player.transform->getRotation() * k_modelForward;
+      // PlayerMovementSystem turns towards this every frame, so it has to match the spawn angle
+      m_player.motion.facingTarget = m_player.transform->getRotation() * PlayerEntity::k_modelForward;
       LOG_INFO("[Game] Player spawned at {:.2f},{:.2f},{:.2f}", origin.x, origin.y, origin.z);
       if (m_player.equipment) {
         m_player.equipment->equip(forge::EquipmentComponent::RIGHT_HAND,
@@ -484,7 +493,7 @@ void ForgeGame::setupLevel(const std::string& levelName) {
       m_enemy.deathFlag = ent.getInt("death_flag", -1);
       bool shouldSpawn = !(m_enemy.deathFlag > 0 && getFlags().get(m_enemy.deathFlag));
       if (shouldSpawn) {
-        m_enemy.active = true;
+        m_enemy.setActive(true, getCombat());
         glm::vec3 spawnPos = inst.origin;
 
         constexpr float k_capsuleHalfHeight = 0.75f;
@@ -654,365 +663,36 @@ void ForgeGame::setupScripts() {
     m_pendingLevel = name;
   };
   getLua().get().set_function("setPlayerWalkSpeed",
-                              [this](float s){ m_playerWalkSpeed = s; });
+                              [this](float s){ m_tuning.walkSpeed = s; });
   getLua().get().set_function("setPlayerSprintSpeed",
-                              [this](float s){ m_playerSprintSpeed = s; });
+                              [this](float s){ m_tuning.sprintSpeed = s; });
   getLua().get().set_function("getPlayerWalkSpeed",
-                              [this]() -> float { return m_playerWalkSpeed; });
+                              [this]() -> float { return m_tuning.walkSpeed; });
   getLua().get().set_function("getPlayerSprintSpeed",
-                              [this]() -> float { return m_playerSprintSpeed; });
+                              [this]() -> float { return m_tuning.sprintSpeed; });
 
   getLua().callFunction("onAIInit");
 }
 
-void ForgeGame::enterDeathSequence() {
-  m_gameState = GameState::DeathSequence;
-  m_gameStateDuration = 2.0f;
-  m_gameStateTimer = m_gameStateDuration;
-  LOG_INFO("[Game] Death sequence started");
-}
-
-void ForgeGame::enterYouDied() {
-  m_gameState = GameState::YouDied;
-  m_gameStateDuration = 2.5f;
-  m_gameStateTimer = m_gameStateDuration;
-  LOG_INFO("[Game] YOU DIED");
-}
-
-void ForgeGame::releaseAnimLatches() {
-  m_rmOverride = false;
-  m_rmScale = 1.0f;
-  m_rmAxes = { true, false, true };
-  m_kinematicMode = false;
-  m_player.controller->setGravity(k_playerGravity);
-  m_player.inputLocked = false;
-}
-
+// Called by GameFlowSystem when YOU DIED ends
 void ForgeGame::respawnPlayer() {
-  m_player.combat->revive();
-  releaseAnimLatches(); // before the warp, so gravity is back when the capsule settles
-  m_player.controller->warpAndSettle(m_lastBonfirePos);
-
+  m_player.resetForRespawn(m_lastBonfirePos);
   if (m_enemy.active && m_enemy.respawns) m_enemy.reset(getLua());
 
-  m_lockedOn = false;
-  m_tpCamera->setLockOnTarget(nullptr);
-
-  m_moveDir = glm::vec3(0.0f);
-  m_moveSpeed = 0.0f;
-  m_smoothMoveX = 0.0f;
-  m_smoothMoveZ = 0.0f;
-  m_playerEvents = {};
-  m_buffer.clear();
-  m_hitStopTimer = 0.0f;
-  m_hitFlashAlpha = 0.0f;
-
-  m_gameState = GameState::Respawning;
-  m_gameStateDuration = 1.0f;
-  m_gameStateTimer = m_gameStateDuration;
   LOG_INFO("[Game] Player respawned at ({:.2f}, {:.2f}, {:.2f})",
           m_lastBonfirePos.x, m_lastBonfirePos.y, m_lastBonfirePos.z);
 }
 
-void ForgeGame::onUpdate(float dt) {
-  if (!m_pendingLevel.empty()) {
-    const std::string level = std::exchange(m_pendingLevel, {});
-    try {
-      setupLevel(level);
-    } catch (const std::exception& e) {
-      LOG_ERROR("[Game] loadLevel('{}') failed: {}", level, e.what());
-    }
+// Called by LevelLoadSystem at the start of every frame
+void ForgeGame::applyPendingLevel() {
+  if (m_pendingLevel.empty()) return;
+
+  const std::string level = std::exchange(m_pendingLevel, {});
+  try {
+    setupLevel(level);
+  } catch (const std::exception& e) {
+    LOG_ERROR("[Game] loadLevel('{}') failed: {}", level, e.what());
   }
-
-  pollInput(dt);
-  m_hitFlashAlpha = std::max(0.0f, m_hitFlashAlpha - k_hitFlashDecayRate * dt);
-
-  if (m_shakeTimer > 0.0f) {
-    m_shakeTimer -= dt;
-    float t = m_shakeTimer / k_shakeDuration;
-    float mag = m_shakeMagnitude * t * t;
-
-    // Random offset on X and Y only
-    float ox = ((rand() % 1000) / 1000.0f - 0.5f) * 2.0f * mag;
-    float oy = ((rand() % 1000) / 1000.0f - 0.5f) * 2.0f * mag;
-
-    m_tpCamera->setTraumaOffset({ ox, oy, 0.0f });
-  } else {
-    m_tpCamera->setTraumaOffset({ 0.0f, 0.0f, 0.0f });
-  }
-
-  // Game State machine
-  if (m_gameState != GameState::Playing) {
-    m_gameStateTimer -= dt;
-
-    if (m_gameState == GameState::DeathSequence) {
-      m_player.animator->update(dt); // Keep dying!
-      if (m_gameStateTimer <= 0.0f) enterYouDied();
-    } else if (m_gameState == GameState::YouDied) {
-      if (m_gameStateTimer <= 0.0f) respawnPlayer();
-    } else if (m_gameState == GameState::Respawning) {
-      m_player.animator->update(dt);
-      if (m_gameStateTimer <= 0.0f) m_gameState = GameState::Playing;
-    }
-    return;
-  }
-
-  if (m_hitStopTimer > 0.0f) {
-    m_hitStopTimer -= dt;
-    // The world freezes, the camera does not
-    applyLook();
-    m_tpCamera->update(m_player.transform->getPosition());
-    return;
-  }
-
-  if (!m_player.combat->isAlive()) {
-    enterDeathSequence();
-    return;
-  }
-
-  for (auto& dn : m_damageNumbers) {
-    dn.worldPos.y += k_damNumberRiseSpeed * dt;
-    dn.lifetime -= dt;
-  }
-  // Remove expired numbers
-  m_damageNumbers.erase(
-    std::remove_if(m_damageNumbers.begin(), m_damageNumbers.end(),
-                   [](const DamageNumber& d) { return d.lifetime <= 0.0f; }),
-    m_damageNumbers.end()
-  );
-
-  handleInput(dt);
-
-  m_player.animator->updatePrePhysics(dt);
-
-  // An interrupted clip never reaches its RootMotionEnd / RestorePhysics / UnlockInput.
-  // Leaving a state releases whatever that state had latched
-  const std::string animState = m_player.animator->getCurrentStateName();
-  if (animState != m_prevAnimState) {
-    m_prevAnimState = animState;
-    releaseAnimLatches();
-    m_playerEvents = {}; // so a window open on both sides of the change opens again
-  }
-  m_playerEvents.refresh(m_player.animator->sampledEvents());
-
-  // Root Motion
-  // RootMotionBegin: window; parse payload on window open edge, latch override until End
-  if (m_playerEvents.openedType(forge::AnimEventType::RootMotionBegin)) {
-    m_rmOverride = true;
-    parseRootMotionPayload(forge::AnimEventReader::strongest(
-      m_player.animator->sampledEvents(), forge::AnimEventType::RootMotionBegin)->payload);
-  }
-
-  // RootMotionScale: mid-window one-shot updates the scale.
-  if (m_playerEvents.activeType(forge::AnimEventType::RootMotionScale)) {
-    const std::string& payload = forge::AnimEventReader::strongest(
-      m_player.animator->sampledEvents(), forge::AnimEventType::RootMotionScale)->payload;
-    float scale = 0.0f;
-    if (forge::ParseFloatStrict(payload, scale)) m_rmScale = scale;
-    else LOG_WARN("[RM] Malformed RootMotionScale payload '{}' - ignored", payload);
-  }
-
-  // RootMotionEnd: one-shot clears the latch (mirrors the old Deactivated handler)
-  if (m_playerEvents.activeType(forge::AnimEventType::RootMotionEnd)) {
-    m_rmOverride = false;
-    m_rmScale = 1.0f;
-    m_rmAxes = { true, false, true };
-  }
-
-  // Kinematic toggles (one-shots)
-  if (m_playerEvents.activeType(forge::AnimEventType::SetKinematic)) {
-    m_kinematicMode = true;
-    m_player.controller->setGravity(0.0f);
-  }
-  if (m_playerEvents.activeType(forge::AnimEventType::RestorePhysics)) {
-    m_kinematicMode = false;
-    m_player.controller->setGravity(k_playerGravity);
-  }
-
-  if (m_playerEvents.activeType(forge::AnimEventType::LockInput)) m_player.inputLocked = true;
-  if (m_playerEvents.activeType(forge::AnimEventType::UnlockInput)) m_player.inputLocked = false;
-
-  if (m_enemy.active)
-    m_enemy.animator->updatePrePhysics(dt);
-
-  applyMovement(dt);
-
-  // Physics
-  getPhysics().step(dt);
-
-  m_player.animator->updatePostPhysics();
-  if (m_enemy.active)
-    m_enemy.animator->updatePostPhysics();
-
-  for (auto& vol : m_triggerVolumes) {
-    vol->update();
-  }
-
-  for (auto& bf : m_bonfires) {
-    bf.trigger->update();
-  }
-
-  // Update factory assembled triggers
-  for (auto& inst : m_mapEntities) {
-    if (inst.trigger)
-      inst.trigger->update();
-  }
-
-  for (auto& pk : m_weaponPickups) {
-    if (!pk.collected) pk.trigger->update();
-  }
-
-  m_player.controller->syncTransform();
-
-  if (m_player.equipment) {
-    m_player.equipment->update(
-      m_player.transform->getModelMatrix(),
-      m_player.animator->getGlobalTransforms(),
-      m_player.skinnedModel);
-    
-    auto playerPhase = m_player.combat->getAttackPhase();
-    auto enemyPhase  = m_enemy.active ? m_enemy.combat->getAttackPhase()
-                                      : forge::CombatComponent::AttackPhase::None;
-
-    // Clear trails on new attack
-    if (m_prevPlayerPhase == forge::CombatComponent::AttackPhase::None &&
-        playerPhase       == forge::CombatComponent::AttackPhase::Startup)
-        m_playerTrail.clear();
-
-    if (m_prevEnemyPhase == forge::CombatComponent::AttackPhase::None &&
-        enemyPhase       == forge::CombatComponent::AttackPhase::Startup)
-        m_enemyTrail.clear();
-
-    // Push to trail during active window
-    if (playerPhase == forge::CombatComponent::AttackPhase::Active)
-        m_playerTrail.push(m_player.combat->getWorldCapsules());
-    if (enemyPhase == forge::CombatComponent::AttackPhase::Active)
-        m_enemyTrail.push(m_enemy.combat->getWorldCapsules());
-
-    // Store for next frame
-    m_prevPlayerPhase = playerPhase;
-    m_prevEnemyPhase  = enemyPhase;
-    
-    if (m_player.combat->getAttackPhase() != forge::CombatComponent::AttackPhase::None) {
-      const auto& localCaps = m_player.combat->getLocalCapsules();
-      if (!localCaps.empty()) {
-        glm::mat4 wpnWorld = m_player.equipment->getWeaponTransform(forge::EquipmentComponent::RIGHT_HAND);
-        std::vector<forge::WorldCapsule> worldCaps;
-        worldCaps.reserve(localCaps.size());
-        for (const auto& seg : localCaps) {
-          worldCaps.push_back({
-            glm::vec3(wpnWorld * glm::vec4(seg.localP0, 1.0f)),
-            glm::vec3(wpnWorld * glm::vec4(seg.localP1, 1.0f)),
-            seg.radius
-          });
-        }
-        m_player.combat->setWorldCapsules(std::move(worldCaps));
-      }
-    }
-  }
-
-  m_tpCamera->update(m_player.transform->getPosition());
-
-  glm::vec3 playerPos = m_player.transform->getPosition();
-  m_player.combat->setWorldData(playerPos, m_player.forward);
-
-  if (m_enemy.active) {
-    m_enemy.controller->syncTransform();
-
-    if (m_enemy.equipment && m_enemy.combat->isAlive()) {
-      m_enemy.equipment->update(
-        m_enemy.transform->getModelMatrix(),
-        m_enemy.animator->getGlobalTransforms(),
-        m_enemy.skinnedModel);
-
-
-      if (m_enemy.combat->getAttackPhase() != forge::CombatComponent::AttackPhase::None) {
-        const auto& localCaps = m_enemy.combat->getLocalCapsules();
-        if (!localCaps.empty()) {
-          glm::mat4 wpnWorld = m_enemy.equipment->getWeaponTransform(forge::EquipmentComponent::RIGHT_HAND);
-          std::vector<forge::WorldCapsule> worldCaps;
-          worldCaps.reserve(localCaps.size());
-          for (const auto& seg : localCaps) {
-            worldCaps.push_back({
-              glm::vec3(wpnWorld * glm::vec4(seg.localP0, 1.0f)),
-              glm::vec3(wpnWorld * glm::vec4(seg.localP1, 1.0f)),
-              seg.radius
-            });
-          }
-          m_enemy.combat->setWorldCapsules(std::move(worldCaps));
-        }
-      }
-    }
-
-    if (m_lockedOn) {
-      m_lockOnEnemyPos = m_enemy.transform->getPosition() + glm::vec3(0.0f, 1.0f, 0.0f);
-      if (!m_enemy.combat->isAlive()) {
-        m_lockedOn = false;
-        m_tpCamera->setLockOnTarget(nullptr);
-        LOG_INFO("[Game] Lock-on released - enemy dead");
-      }
-    }
-
-    glm::vec3 preMovePos = m_enemy.transform->getPosition();
-
-    m_enemy.ai->update(dt, playerPos);
-    getLua().callFunction("onAIUpdate", dt);
-
-    glm::vec3 postMovePos = m_enemy.transform->getPosition();
-    glm::vec3 displacement = postMovePos - preMovePos;
-    displacement.y = 0.0f;
-    m_enemy.transform->setPosition(preMovePos);
-    m_enemy.controller->setWalkDirection(displacement);
-
-    float enemyMoveSpeed = (glm::length(displacement) > 0.0001f) ? 1.0f : 0.0f;
-    m_enemy.animator->getParams().setFloat("moveSpeed", enemyMoveSpeed);
-
-  }
-  // Input -> Lua
-  auto inputTable = getLua().get().create_table();
-  inputTable["attackLight"] = m_buffer.peek(InputAction::AttackLight);
-  inputTable["attackHeavy"] = m_buffer.peek(InputAction::AttackHeavy);
-  inputTable["guard"] = m_input.isHeld(InputAction::Guard);
-
-  getLua().callFunction("onCombatUpdate", dt, inputTable);
-
-  // The script sets a flag back to false once it has used the press
-  if (!inputTable["attackLight"].get_or(false)) m_buffer.consume(InputAction::AttackLight);
-  if (!inputTable["attackHeavy"].get_or(false)) m_buffer.consume(InputAction::AttackHeavy);
-  getCombat().update(dt);
-  getLua().callFunction("onQuestUpdate", dt);
-
-  // Bonfire interactio
-  if (m_buffer.consume(InputAction::BonfireInteract)) {
-    for (auto& bf : m_bonfires) {
-      if (bf.trigger->isOverlapping()) {
-        m_player.combat->healToFull();
-        if (bf.targetFlag != 0)
-          getFlags().set(bf.targetFlag, true);
-        getFlags().saveToFile(k_saveFilePath);
-        forge::EventBus::publish(forge::RestEvent{ bf.bonfireId });
-        getLua().callFunction("onBonfireRest", bf.bonfireId);
-        LOG_INFO("[Level] Bonfire {} rest — player healed, flags saved", bf.bonfireId);
-        break;
-      }
-    }
-  }
-
-  if (m_buffer.consume(InputAction::Interact)) {
-    for (auto& pk : m_weaponPickups) {
-      if (!pk.collected && pk.trigger->isOverlapping()) {
-        m_player.equipment->equip(forge::EquipmentComponent::RIGHT_HAND, pk.weaponId);
-        if (!pk.respawns) {
-          pk.collected = true;
-          pk.trigger->setEnabled(false);
-        }
-        LOG_INFO("[Level] Player picked up '{}'", pk.weaponId);
-        break;
-      }
-    }
-  }
-  if (m_buffer.consume(InputAction::ReloadScript))
-    getLua().loadScript(forge::AssetManager::getAssetRoot() + "scripts/combat/player_combat.lua");
 }
 
 void ForgeGame::onRender() {
@@ -1113,12 +793,13 @@ void ForgeGame::renderDebugOverlays() {
         forge::DebugDraw::capsulePQ(cap.worldP0, cap.worldP1, cap.radius, col);
 
       #ifdef SHOW_HITBOX_TRAILS
-      for (int i = 0; i < m_playerTrail.count; i++) {
-        int idx = (m_playerTrail.head - 1 - i + HitboxTrail::N) % HitboxTrail::N;
+      const HitboxTrail& trail = m_hitboxTrails->PlayerTrail();
+      for (int i = 0; i < trail.count; i++) {
+        int idx = (trail.head - 1 - i + HitboxTrail::N) % HitboxTrail::N;
         float alpha = 1.0f - (float)i / (float)HitboxTrail::N;
         glm::vec3 col = { 1.0f * alpha, 0.3f * alpha, 0.0f };
-        for (const auto& cap : m_playerTrail.entries[idx])
-          forge::DebugDraw::capsulePQ(cap.worldP0, cap.worldP1, cap.radius, col);
+        for (const auto& cap : trail.entries[idx])
+           forge::DebugDraw::capsulePQ(cap.worldP0, cap.worldP1, cap.radius, col);
       }
       #endif
     }
@@ -1148,11 +829,12 @@ void ForgeGame::renderDebugOverlays() {
         //  col
         //);
         #ifdef SHOW_HITBOX_TRAILS
-        for (int i = 0; i < m_enemyTrail.count; i++) {
-          int idx = (m_enemyTrail.head - 1 - i + HitboxTrail::N) % HitboxTrail::N;
+        const HitboxTrail& trail = m_hitboxTrails->EnemyTrail();
+        for (int i = 0; i < trail.count; i++) { 
+          int idx = (trail.head - 1 - i + HitboxTrail::N) % HitboxTrail::N;
           float alpha = 1.0f - (float)i / (float)HitboxTrail::N;
           glm::vec3 col = { 1.0f * alpha, 0.3f * alpha, 0.0f };
-          for (const auto& cap : m_enemyTrail.entries[idx])
+          for (const auto& cap : trail.entries[idx])
             forge::DebugDraw::capsulePQ(cap.worldP0, cap.worldP1, cap.radius, col);
         }
         #endif
@@ -1193,16 +875,17 @@ void ForgeGame::renderHUD() {
     drawHUDBar(bossX, bossY, bossW, bossH, bossFill, 0.80f, 0.20f, 0.20f);
   }
 
-  if (m_hitFlashAlpha > 0.0f)
+  const float hitFlash = m_hitFlash->Alpha();
+  if (hitFlash > 0.0f)
     drawHUDRect(0.0f, 0.0f, (float)getWidth(), (float)getHeight(),
-                0.6f, 0.0f, 0.0f, m_hitFlashAlpha * 0.25f);
+                0.6f, 0.0f, 0.0f, hitFlash * 0.25f);
 
   m_hudShader->unbind();
 
   glEnable(GL_DEPTH_TEST);
   glDisable(GL_BLEND);
 
-  if (!m_damageNumbers.empty()) {
+  if (!m_damageNumbers->Numbers().empty()) {
     glDisable(GL_DEPTH_TEST);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -1211,7 +894,7 @@ void ForgeGame::renderHUD() {
     float sh = (float)getHeight();
     glm::mat4 vp = m_camera->getViewProjection();
 
-    for (const auto& dn : m_damageNumbers) {
+    for (const auto& dn : m_damageNumbers->Numbers()) {
       // Project to clip space
       glm::vec4 clip = vp * glm::vec4(dn.worldPos, 1.0f);
       if (clip.w <= 0.0f) continue; // behind camera
@@ -1225,7 +908,7 @@ void ForgeGame::renderHUD() {
       float py = (1.0f - ndc.y) * 0.5f * sh;
 
       // Alpha fades over lifetime
-      float alpha = std::clamp(dn.lifetime / k_damNumberLifetime, 0.0f, 1.0f);
+      float alpha = std::clamp(dn.lifetime / DamageNumberSystem::k_lifetime, 0.0f, 1.0f);
 
       char buff[16];
       std::snprintf(buff, sizeof(buff), "%.0f", dn.damage);
@@ -1243,16 +926,21 @@ void ForgeGame::renderHUD() {
 }
 
 void ForgeGame::renderDeathOverlay() {
-  if (m_gameState != GameState::Playing) {
+  using State = GameFlowSystem::State;
+  const State state = m_gameFlow->GetState();
+  const float timer = m_gameFlow->Timer();
+  const float duration = m_gameFlow->Duration();
+
+  if (state != State::Playing) {
     float alpha = 0.0f;
 
-    if (m_gameState == GameState::DeathSequence) {
-      float elapsed = m_gameStateDuration - m_gameStateTimer;
+    if (state == State::DeathSequence) {
+      float elapsed = duration - timer; 
       alpha = glm::clamp(elapsed / 1.5f, 0.0f, 1.0f);
-    } else if (m_gameState == GameState::YouDied) {
+    } else if (state == State::YouDied) {
       alpha = 1.0f;
-    } else if (m_gameState == GameState::Respawning) {
-      alpha = glm::clamp(m_gameStateTimer / m_gameStateDuration, 0.0f, 1.0f);
+    } else if (state == State::Respawning) {
+      alpha = glm::clamp(timer / duration, 0.0f, 1.0f);
     }
 
     if (alpha > 0.0f) {
@@ -1264,9 +952,9 @@ void ForgeGame::renderDeathOverlay() {
       drawHUDRect(0.0f, 0.0f, (float)getWidth(), (float)getHeight(),
                   0.0f, 0.0f, 0.0f, alpha * 0.90f);
 
-      if (m_gameState == GameState::YouDied) {
+      if (state == State::YouDied) {
         float textAlpha = glm::clamp(
-          (m_gameStateDuration - m_gameStateTimer) / 1.0f, 0.0f, 1.0f);
+          (duration - timer) / 1.0f, 0.0f, 1.0f);
 
         const char* title = "YOU DIED";
         float fontSize = 64.0f;
@@ -1284,293 +972,6 @@ void ForgeGame::renderDeathOverlay() {
       glDisable(GL_BLEND);
     }
   }
-}
-
-// Input - full rewrite
-//
-// Responsibilities:
-//    - Mouse delta -> third person camera yaw/pitch
-//    - Tab -> toggle lock-on to nearest enemy
-//    - WASD -> Camera relative movement (no lock on)
-//          -> strafe-relative movement (locked on)
-//    - Shift -> sprint (moveSpeed param > 1.0 drives Blend1DNode)
-//    - Space -> Dodge roll (AnimGraph trigger + timed velocity override)
-//
-// Writes CharacterController:setWalkDirection(velocity * dt) each frame.
-// Never sets transform.position directly, controller owns X&Z and bullet owns Y.
-
-void ForgeGame::pollInput(float dt) {
-  m_input.update(getWindow(), m_tpCamera->getHorizontalForward(), m_player.forward);
-
-  // Presses made while dead or respawning are dropped, not replayed on the first live frame
-  if (m_gameState != GameState::Playing) {
-    m_buffer.clear();
-    return;
-  }
-
-  if (m_hitStopTimer <= 0.0f) m_buffer.tick(dt); // time stands still during hit-stop
-  for (InputAction a : { InputAction::AttackLight, InputAction::AttackHeavy, InputAction::Dodge,
-                         InputAction::LockOn, InputAction::Interact, InputAction::BonfireInteract,
-                         InputAction::ReloadScript, InputAction::ToggleUIMouse })
-    if (m_input.isPressed(a)) m_buffer.record(a);
-}
-
-void ForgeGame::applyLook() {
-  if (m_uiMouseMode || getDebugUI().isCapturingMouse()) return;
-  const glm::vec2& look = m_input.getLookDelta();
-  if (look.x != 0.0f || look.y != 0.0f)
-    m_tpCamera->applyMouseDelta(look.x, look.y);
-}
-
-void ForgeGame::handleInput(float dt) {
-  if (m_buffer.consume(InputAction::ToggleUIMouse)) {
-    m_uiMouseMode = !m_uiMouseMode;
-    glfwSetInputMode(getWindow(), GLFW_CURSOR,
-                     m_uiMouseMode ? GLFW_CURSOR_NORMAL : GLFW_CURSOR_DISABLED);
-    m_input.resetLookTracking();
-    LOG_INFO("[Game] UI Mouse Mode: {}", m_uiMouseMode ? "ON" : "OFF");
-  }
-  if (!m_player.combat->isAlive()) {
-    m_moveDir = glm::vec3(0.0f);
-    m_moveSpeed = 0.0f;
-    return;
-  }
-
-  applyLook();
-
-  // Tab: Toggle lock on
-  if (m_buffer.consume(InputAction::LockOn)) {
-    if (m_lockedOn) {
-      m_lockedOn = false;
-      m_tpCamera->setLockOnTarget(nullptr);
-      LOG_INFO("[Game] Lock-on released");
-    } else {
-      glm::vec3 pp = m_player.transform->getPosition();
-      glm::vec3 ep = m_enemy.transform->getPosition();
-      float dist = glm::length(ep - pp);
-      if (m_enemy.active && dist < 15.0f && m_enemy.combat->isAlive()) {
-        m_lockedOn = true;
-        m_lockOnEnemyPos = ep + glm::vec3(0.0f, 1.0f, 0.0f);
-        m_tpCamera->setLockOnTarget(&m_lockOnEnemyPos);
-        LOG_INFO("[Game] Locked on to enemy at dist={:.1f}m", dist);
-      }
-    }
-  }
-
-  bool isDodging = (m_player.animator->getCurrentStateName() == "Dodging");
-  if (isDodging){
-    m_player.animator->getParams().setFloat("moveSpeed", 0.0f);
-    m_moveDir = glm::vec3(0.0f);
-    m_moveSpeed = 0.0f;
-    return;
-  }
-
-  glm::vec3 move = m_input.getWorldMoveDir();
-  glm::vec3 toTarget = glm::vec3(0.0f);
-  glm::vec3 strafeRight = glm::vec3(1.0f, 0.0f, 0.0f);
-  if (m_lockedOn) {
-    toTarget = m_lockOnEnemyPos - m_player.transform->getPosition();
-    toTarget.y = 0.0f;
-    if (glm::length(toTarget) > 0.001f) toTarget = glm::normalize(toTarget);
-    strafeRight = glm::normalize(glm::cross(toTarget, glm::vec3(0, 1, 0)));
-    move = glm::vec3(0.0f);
-
-    if (m_input.isHeld(InputAction::MoveForward)) move += toTarget;
-    if (m_input.isHeld(InputAction::MoveBack)) move -= toTarget;
-    if (m_input.isHeld(InputAction::MoveRight)) move += strafeRight;
-    if (m_input.isHeld(InputAction::MoveLeft)) move -= strafeRight;
-  }
-
-  // Sprint
-  bool sprinting = m_input.isHeld(InputAction::Sprint);
-
-  // Dodge
-
-  // Swinging, staggered or guard broken: no steering, no turning, no dodge. A dodge pressed
-  // in the last moments stays in the buffer and comes out when the player is free again
-  const bool committed = m_player.inputLocked || m_player.combat->isAttacking()
-                      || m_player.combat->isVulnerable();
-  if (committed) move = glm::vec3(0.0f);
-
-  if (!committed && m_buffer.consume(InputAction::Dodge)) {
-    glm::vec3 inputDir = m_input.getWorldMoveDir();
-
-    DodgeDir dir = DodgeDir::Backward;
-    if (glm::length(inputDir) > 0.001f) {
-      if (m_lockedOn) {
-        glm::vec3 lockedDir = glm::vec3(0.0f);
-        if (m_input.isHeld(InputAction::MoveForward)) lockedDir += toTarget;
-        if (m_input.isHeld(InputAction::MoveBack))    lockedDir -= toTarget;
-        if (m_input.isHeld(InputAction::MoveRight))   lockedDir += strafeRight;
-        if (m_input.isHeld(InputAction::MoveLeft))    lockedDir -= strafeRight;
-
-        if (glm::length(lockedDir) > 0.001f) {
-          lockedDir = glm::normalize(lockedDir);
-          float dot = glm::dot(toTarget, lockedDir);
-          float cross_y = glm::cross(lockedDir, toTarget).y;
-          float angle = glm::degrees(std::atan2(cross_y, dot));
-
-          if (angle > -22.5f && angle <= 22.5f) dir = DodgeDir::Forward;
-          else if (angle > 22.5f && angle <= 67.5f) dir = DodgeDir::ForwardRight;
-          else if (angle > 67.5f && angle <= 112.5f) dir = DodgeDir::Right;
-          else if (angle > 112.5f && angle <= 157.5f) dir = DodgeDir::BackwardRight;
-          else if (angle > 157.5f || angle <= -157.5f) dir = DodgeDir::Backward;
-          else if (angle > -157.5f && angle <= -112.5f) dir = DodgeDir::BackwardLeft;
-          else if (angle > -112.5f && angle <= -67.5f) dir = DodgeDir::Left;
-          else dir = DodgeDir::ForwardLeft;
-          LOG_TRACE("[handleInput] Set roll direction LOCKED ON, lockedDir len >0.01. (angle={},dir={})",
-                    angle, (int)dir);
-        }
-        LOG_TRACE("[handleInput] Locked on but lockedDir <0.01: ({},{},{})", lockedDir.x, lockedDir.y, lockedDir.z);
-      } else {
-        dir = DodgeDir::Forward;
-      } 
-    }
-
-    m_player.animator->getParams().setInt("dodgeDir", static_cast<int>(dir));
-
-    bool isStandstill = (glm::length(inputDir) <= 0.001f);
-    
-    if (!isStandstill) {
-      if (m_lockedOn) {
-        m_player.dodgeFacingQuat = glm::quatLookAt(
-         -toTarget, glm::vec3(0.0f, 1.0f, 0.0f));
-      } else {
-        m_player.dodgeFacingQuat = glm::quatLookAt(
-         -inputDir, glm::vec3(0.0f, 1.0f, 0.0f));
-      }
-    } else {
-      m_player.dodgeFacingQuat = m_player.transform->getRotation();
-    }
-
-    if (isStandstill)
-      m_player.animator->getParams().setTrigger("backstep");
-    else
-      m_player.animator->getParams().setTrigger("dodge");
-  }
-
-  if (glm::length(move) > 0.001f) {
-    m_moveDir = glm::normalize(move);
-    m_moveSpeed = sprinting ? m_playerSprintSpeed : m_playerWalkSpeed;
-
-    glm::vec3 faceDir = m_lockedOn
-      ? (m_lockOnEnemyPos - m_player.transform->getPosition())
-      : glm::vec3(move);
-    faceDir.y = 0.0f;
-    if (glm::length(faceDir) > 0.001f) 
-      m_facingTarget = glm::normalize(faceDir);
-    if (m_lockedOn) {
-      float moveX = glm::dot(move, strafeRight);
-      float moveZ = glm::dot(move, toTarget);
-      float spd = m_input.getMoveSpeed();
-      //m_player.animator->getParams().setFloat("moveX", moveX * spd);
-      //m_player.animator->getParams().setFloat("moveZ", moveZ * spd);
-      m_smoothMoveX = glm::mix(m_smoothMoveX, moveX * spd, k_locoParamSmoothing * dt);
-      m_smoothMoveZ = glm::mix(m_smoothMoveZ, moveZ * spd, k_locoParamSmoothing * dt);
-      m_player.animator->getParams().setFloat("moveX", m_smoothMoveX);
-      m_player.animator->getParams().setFloat("moveZ", m_smoothMoveZ);
-
-      m_player.animator->getParams().setBool("isLockedOn", true);
-    } else {
-      float moveSpeedParam = sprinting ? 2.0f : 1.0f;
-      m_player.animator->getParams().setFloat("moveSpeed", moveSpeedParam);
-      m_player.animator->getParams().setBool("isLockedOn", false);
-    }
-  } else {
-    m_moveDir = glm::vec3(0.0f);
-    m_moveSpeed = 0.0f;
-    if (m_lockedOn) {
-//      m_player.animator->getParams().setFloat("moveX", 0.0f);
-//      m_player.animator->getParams().setFloat("moveZ", 0.0f);
-      m_smoothMoveX = glm::mix(m_smoothMoveX, 0.0f, k_locoParamSmoothing * dt);
-      m_smoothMoveZ = glm::mix(m_smoothMoveZ, 0.0f, k_locoParamSmoothing * dt);
-      m_player.animator->getParams().setFloat("moveX", m_smoothMoveX);
-      m_player.animator->getParams().setFloat("moveZ", m_smoothMoveZ);
-
-      m_player.animator->getParams().setBool("isLockedOn", true);
-    } else {
-      m_player.animator->getParams().setFloat("moveSpeed", 0.0f);
-      m_player.animator->getParams().setBool("isLockedOn", false);
-    }
-    if (m_lockedOn && !committed) {
-      glm::vec3 faceDir = m_lockOnEnemyPos - m_player.transform->getPosition();
-      faceDir.y = 0.0f;
-      if (glm::length(faceDir) > 0.001f)
-        m_facingTarget = glm::normalize(faceDir); // applyMovement() derives forward from this
-    }
-  }
-}
-
-void ForgeGame::applyMovement(float dt) {
-  if (!m_player.combat->isAlive()) {
-    m_player.controller->setWalkDirection(glm::vec3(0.0f));
-    return;
-  }
-
-  glm::vec3 displacement(0.0f);
-
-  bool isDodging = (m_player.animator->getCurrentStateName() == "Dodging");
-  bool isBackstepping = (m_player.animator->getCurrentStateName() == "Backstep");
-  bool isLocomotion = (m_player.animator->getCurrentStateName() == "Locomotion");
-  //bool useRM = (isLocomotion && m_player.animator->isRootMotionActive()) || m_rmOverride;
-  bool useRM = (isLocomotion && m_player.animator->isRootMotionActive())
-              || m_rmOverride || isDodging || isBackstepping;
-
-  if (useRM) {
-    glm::vec3 localDelta = m_player.animator->getRootMotionDelta();
-    localDelta *= m_player.transform->getScale().x;
-
-    if (m_rmOverride) {
-      if (!m_rmAxes.x) localDelta.x = 0.0f;
-      if (!m_rmAxes.y) localDelta.y = 0.0f;
-      if (!m_rmAxes.z) localDelta.z = 0.0f;
-      localDelta *= m_rmScale;
-    }
-
-    if (isDodging || isBackstepping) {
-      m_player.transform->setRotation(m_player.dodgeFacingQuat);
-      m_player.forward = m_player.dodgeFacingQuat * k_modelForward;
-    }
-    glm::quat facing = m_player.transform->getRotation();
-    displacement = facing * localDelta * (forge::PhysicsWorld::k_fixedStep / dt);
-  } else {
-    displacement = m_moveDir * m_moveSpeed * forge::PhysicsWorld::k_fixedStep;
-  }
-  
-#ifdef FORGE_DEBUG
-  {
-    glm::vec3 worldRootDelta(0.0f);
-    if (useRM) {
-      const glm::quat facing = m_player.transform->getRotation();
-      worldRootDelta = facing * (m_player.animator->getRootMotionDelta()
-                                  * m_player.transform->getScale().x);
-    }
-    m_player.animator->debugger().PushSample(
-      m_player.transform->getPosition(), worldRootDelta, useRM);
-  }
-#endif
-
-  if (!isDodging && !isBackstepping) {
-    float rate = m_lockedOn ? k_lockOnTurnRate : k_turnRateDeg;
-    glm::vec3 tgt = m_facingTarget;
-    // quatLookAt points -z at its argument. The model looks down +z at rest, so negate
-    glm::quat targetRot = glm::quatLookAt(-tgt, glm::vec3(0.0f, 1.0f, 0.0f));
-    glm::quat currentRot = m_player.transform->getRotation();
-
-    float angle = glm::angle(glm::inverse(currentRot) * targetRot);
-    float maxAngle = glm::radians(rate * dt);
-    float t = (angle > 0.001f) ? glm::min(1.0f, maxAngle / angle) : 1.0f;
-
-    glm::quat newRot = glm::slerp(currentRot, targetRot, t);
-    m_player.transform->setRotation(newRot);
-    // Keep m_player.forward in sync with the actual slerped rotation
-    m_player.forward = newRot * k_modelForward;
-  } else {
-    m_player.transform->setRotation(m_player.dodgeFacingQuat);
-    m_player.forward = m_player.dodgeFacingQuat * k_modelForward;
-  }
-
-  m_player.controller->setWalkDirection(displacement);
 }
 
 void ForgeGame::spawnWeaponPickup(const glm::vec3& pos, const std::string& weaponId, bool respawns) {
@@ -1595,18 +996,5 @@ void ForgeGame::spawnWeaponPickup(const glm::vec3& pos, const std::string& weapo
   m_weaponPickups.push_back(std::move(pickup));
   LOG_INFO("[Level] Spawned '{}' pickup at ({:.1f},{:.1f},{:.1f})",
            weaponId, pos.x, pos.y, pos.z);
-}
-
-void ForgeGame::parseRootMotionPayload(const std::string& payload) {
-  forge::RootMotionParams params;
-  if (!forge::ParseRootMotionPayload(payload, params))
-    LOG_WARN("[RM] Malformed RootMotionBegin payload '{}' - bad tokens use defaults", payload);
-
-  m_rmScale = params.scale;
-  m_rmAxes = params.axes;
-
-  LOG_INFO("[RM] RootMotionBegin scale={:.2f} axes={}{}{} maxVel={}", m_rmScale,
-           m_rmAxes.x ? "x" : "", m_rmAxes.y ? "y" : "", m_rmAxes.z ? "z" : "",
-           params.maxVelocity ? std::to_string(*params.maxVelocity) : std::string("none"));
 }
 

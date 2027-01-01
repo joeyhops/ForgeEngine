@@ -32,6 +32,8 @@ add_custom_command(
 
 add_library(forge_engine STATIC
   src/core/Application.cpp
+  src/core/SystemScheduler.cpp
+  src/core/CharacterSyncSystem.cpp
   src/core/Logger.cpp
   src/core/LevelLoader.cpp
   src/core/RootMotionPayload.cpp
@@ -53,6 +55,7 @@ add_library(forge_engine STATIC
   src/renderer/DebugUI.cpp
   src/renderer/AnimGraph.cpp
   src/renderer/ThirdPersonCamera.cpp
+  src/renderer/CameraSystem.cpp
   src/renderer/TaskSystem.cpp
   src/renderer/SyncTrack.cpp
   src/renderer/SampledEventsBuffer.cpp
@@ -69,6 +72,7 @@ add_library(forge_engine STATIC
   src/events/EventBus.cpp
   src/events/FlagManager.cpp
   src/ai/AIComponent.cpp
+  src/ai/AISystem.cpp
   src/assets/AssetManager.cpp
   ${GENERATED_SOURCES}
 )

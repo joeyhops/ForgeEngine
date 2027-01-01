@@ -96,15 +96,14 @@ glm::vec3 ThirdPersonCamera::getHorizontalRight() const {
 }
 
 // Lock on
-void ThirdPersonCamera::setLockOnTarget(const glm::vec3* targetPos) {
-  if (targetPos && !m_lockTarget) {
-    // init smooth follow yaw from current orbit yaw
-    m_lockYaw = m_yaw;
-  }
-  if (!targetPos && m_lockTarget) {
-    m_yaw = m_lockYaw;
-  }
+void ThirdPersonCamera::setLockOnTarget(const glm::vec3& targetPos) {
+  // init smooth follow yaw from current orbit yaw
+  if (!m_lockTarget) m_lockYaw = m_yaw;
   m_lockTarget = targetPos;
 }
 
+void ThirdPersonCamera::clearLockOnTarget() {
+  if (m_lockTarget) m_yaw = m_lockYaw; // free look resumes from where we were
+  m_lockTarget.reset();
+}
 }
