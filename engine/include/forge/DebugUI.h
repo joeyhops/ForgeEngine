@@ -16,6 +16,7 @@ class LuaState;
 class AIComponent;
 class Animator;
 class LightEnvironment;
+class SystemScheduler;
 
 // DebugUI - owns the ImGUI lifecycle so we keep Application.cpp clean
 //
@@ -53,6 +54,7 @@ public:
 
   void setCombatSystem(CombatSystem* combat) { m_combat = combat; }
   void setFlagManager(FlagManager* flags) { m_flags = flags; }
+  void setScheduler(const SystemScheduler* scheduler) { m_scheduler = scheduler; }
 
   // wires the lua vm and overrides print() so all output routes to the console panel
   // must be called after init() and before the first begin()
@@ -93,6 +95,7 @@ private:
   FlagManager* m_flags = nullptr;
   LuaState* m_lua = nullptr;
   LightEnvironment* m_lights = nullptr;
+  const SystemScheduler* m_scheduler = nullptr;
   EquipmentComponent* m_equipment = nullptr;
   std::vector<AIComponent*> m_aiComponents;
 

@@ -2,6 +2,7 @@
 #include <forge/Logger.h>
 
 #include <algorithm>
+#include <chrono>
 
 namespace forge {
 
@@ -62,8 +63,16 @@ void SystemScheduler::FlushLifecycle() {
 
 void SystemScheduler::RunFrame(float dt) {
   m_dispatching = true;
+  using Clock = std::chrono::steady_clock;
+  auto stageStart = Clock::now();
+
   for (int s = 0; s < k_numStages; ++s) {
     dispatchStage(static_cast<UpdateStage>(s), dt);
+
+    const auto now = Clock::now();
+    const float ms = std::chrono::duration<float, std::milli>(now - stageStart).count();
+    m_stageMs[s] += (ms - m_stageMs[s]) * 0.1f; // smoothed, so the number is readable
+    stageStart = now;
   }
   m_dispatching = false;
 

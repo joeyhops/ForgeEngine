@@ -7,6 +7,7 @@
 #include <forge/Logger.h>
 #include <forge/Animator.h>
 #include <forge/LightEnvironment.h>
+#include <forge/SystemScheduler.h>
 
 #include <imgui.h>
 #include <imgui_impl_glfw.h>
@@ -155,12 +156,22 @@ bool DebugUI::isCapturingMouse() const {
 
 void DebugUI::drawPerformancePanel() {
   ImGui::SetNextWindowPos(ImVec2(10.0f, 10.0f), ImGuiCond_FirstUseEver);
-  ImGui::SetNextWindowSize(ImVec2(230.0f, 90.0f), ImGuiCond_FirstUseEver);
+  ImGui::SetNextWindowSize(ImVec2(230.0f, 190.0f), ImGuiCond_FirstUseEver);
 
   if (ImGui::Begin("Performance [F1]")) {
     ImGui::Text("FPS : %6.1f", m_fps);
     ImGui::Text("Frame time : %6.2f ms", m_frameTimeMs);
     ImGui::Text("Total time : %6.1f s", m_totalTime);
+
+    if (m_scheduler) {
+      static constexpr const char* k_names[k_numStages] = {
+        "FrameStart", "PrePhysics", "Physics", "PostPhysics", "FrameEnd"
+      };
+      ImGui::Separator();
+      for (int s = 0; s < k_numStages; ++s)
+        ImGui::Text("%-11s : %6.3f ms", k_names[s],
+                    m_scheduler->StageMs(static_cast<UpdateStage>(s)));
+    }
   }
   ImGui::End();
 }

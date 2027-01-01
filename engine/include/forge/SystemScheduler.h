@@ -1,6 +1,7 @@
 #pragma once
 #include <forge/EntitySystem.h>
 
+#include <array>
 #include <vector>
 
 namespace forge {
@@ -28,6 +29,8 @@ public:
   void SetGate(FrameGate gate) { m_gate = gate; }
   FrameGate Gate() const { return m_gate; }
 
+  // Smoothed CPu time per tick, millis
+  float StageMs(UpdateStage stage) const { return m_stageMs[static_cast<int>(stage)]; }
 private:
   struct WorldEntry { IEntitySystem* system; int order; };
   struct LifecycleOp { Entity* entity; bool add; };
@@ -39,6 +42,7 @@ private:
   std::vector<LifecycleOp> m_pending;
   FrameGate m_gate = FrameGate::Run;
   bool m_dispatching = false;
+  std::array<float, k_numStages> m_stageMs{};
 };
 
 }

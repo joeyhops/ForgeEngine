@@ -123,6 +123,7 @@ void Application::initSystems() {
   m_debugUI->setCombatSystem(m_combat.get());
   m_debugUI->setFlagManager(m_flags.get());
   m_debugUI->setLuaState(m_lua.get());
+  m_debugUI->setScheduler(&m_scheduler);
   LOG_INFO("Engine systems initialized");
 }
 
