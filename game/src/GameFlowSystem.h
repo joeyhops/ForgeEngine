@@ -14,6 +14,7 @@ public:
 
   GameFlowSystem(forge::SystemScheduler& scheduler,
                  const forge::CombatComponent& player,
+                 std::function<void()> onDeath,
                  std::function<void()> onRespawn);
 
   const char* Name() const override { return "GameFlow"; }
@@ -33,6 +34,7 @@ private:
 
   forge::SystemScheduler& m_scheduler;
   const forge::CombatComponent& m_player;
+  std::function<void()> m_onDeath;
   std::function<void()> m_onRespawn;
 
   State m_state = State::Playing;

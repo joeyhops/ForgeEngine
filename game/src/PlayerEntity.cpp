@@ -97,20 +97,25 @@ void PlayerEntity::wireSystems(const PlayerControllerSystem::Deps& deps,
   using namespace forge;
 
   AddSystem<PlayerControllerSystem>(*this, deps);         // Pre:  input -> intent
+  
+  // Everything but control keeps running through death and respawn
+  const auto runAndSequence = static_cast<GateMask>(
+    k_gateRunOnly | GateBit(FrameGate::Sequence));
 
   auto& animation = AddSystem<AnimationSystem>(*animator); // Pre + Post
-  animation.SetGates(static_cast<GateMask>(
-    k_gateRunOnly | GateBit(FrameGate::Sequence)));       // keep dying!
+  animation.SetGates(runAndSequence);       // keep dying!
 
-  AddSystem<PlayerMotorSystem>(*this);                    // Pre:  intent or root motion -> capsule
+  auto& motor = AddSystem<PlayerMotorSystem>(*this);                    // Pre:  intent or root motion -> capsule
+  motor.SetGates(runAndSequence);
 
-  AddSystem<CharacterSyncSystem>(CharacterSyncSystem::Refs{
+  auto& sync = AddSystem<CharacterSyncSystem>(CharacterSyncSystem::Refs{
     *controller, *transform, *animator, *equipment, *combat, skinnedModel
   });                                                     // Post: capsule -> weapon -> hitbox
+  sync.SetGates(runAndSequence);
 
   auto& follow = AddSystem<CameraSystem>(camera, *transform, lockOn); // FrameEnd
   follow.SetGates(static_cast<GateMask>(
-    k_gateRunOnly | GateBit(FrameGate::HitStop)));        // the world freezes, the camera does not
+    runAndSequence | GateBit(FrameGate::HitStop)));        // the world freezes, the camera does not
 }
 
 void PlayerEntity::releaseAnimLatches() {

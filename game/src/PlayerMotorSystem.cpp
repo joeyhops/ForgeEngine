@@ -16,9 +16,12 @@ void PlayerMotorSystem::UpdateSystem(forge::UpdateStage, float dt) {
   const std::string state = m_player.animator->getCurrentStateName();
   readAnimEvents(state);
 
+  const bool alive = m_player.combat->isAlive();
+  if (!alive) motion.moveDir = glm::vec3(0.0f); // last frames intent died with us
+
   const bool dodging = (state == "Dodging" || state == "Backstep");
   const bool useRootMotion = dodging || motion.rmOverride
-    || (state == "Locomotion" && m_player.animator->isRootMotionActive());
+    || ((!alive || state == "Locomotion") && m_player.animator->isRootMotionActive());
 
   // Face first: root motion is authored in the character's local space
   if (dodging) {
@@ -44,7 +47,7 @@ void PlayerMotorSystem::UpdateSystem(forge::UpdateStage, float dt) {
   }
 #endif
 
-  if (!dodging) turn(dt);
+  if (!dodging && alive) turn(dt);
 
   m_player.controller->setWalkDirection(displacement);
   m_player.combat->setWorldData(m_player.transform->getPosition(), m_player.forward);

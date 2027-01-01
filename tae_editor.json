@@ -1,6 +1,6 @@
 {
-  "animDir": "models/characters/anim",
-  "charPath": "models/characters/anim/ybot_idle.glb",
-  "modelUnitScale": 0.009999999776482582,
-  "weaponId": "enemy_sword"
+  "animDir": "anim/manny/die",
+  "charPath": "models/bone_exp1.glb",
+  "modelUnitScale": 1.0,
+  "weaponId": "longsword"
 }

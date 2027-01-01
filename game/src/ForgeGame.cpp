@@ -121,7 +121,9 @@ void ForgeGame::setupSystems() {
   addWorldSystem<CameraShakeSystem>(order::CameraShake, *m_tpCamera);
   m_hitFlash = addWorldSystem<HitFlashSystem>(order::HitFlash);
   m_gameFlow = addWorldSystem<GameFlowSystem>(
-    order::GameFlow, getScheduler(), *m_player.combat, [this] { respawnPlayer(); });
+    order::GameFlow, getScheduler(), *m_player.combat,
+    [this] { m_enemy.controller->setWalkDirection(glm::vec3(0.0f)); },
+    [this] { respawnPlayer(); });
   m_damageNumbers = addWorldSystem<DamageNumberSystem>(order::DamageNumbers);
   addWorldSystem<InputSystem>(order::Input, InputSystem::Deps{
     m_input, m_buffer, getWindow(), *m_tpCamera, m_player, getScheduler() });
@@ -678,6 +680,7 @@ void ForgeGame::setupScripts() {
 void ForgeGame::respawnPlayer() {
   m_player.resetForRespawn(m_lastBonfirePos);
   if (m_enemy.active && m_enemy.respawns) m_enemy.reset(getLua());
+  m_enemy.controller->setWalkDirection(glm::vec3(0.0f));
 
   LOG_INFO("[Game] Player respawned at ({:.2f}, {:.2f}, {:.2f})",
           m_lastBonfirePos.x, m_lastBonfirePos.y, m_lastBonfirePos.z);

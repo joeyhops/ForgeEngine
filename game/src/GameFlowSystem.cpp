@@ -10,8 +10,10 @@
 
 GameFlowSystem::GameFlowSystem(forge::SystemScheduler& scheduler,
                                const forge::CombatComponent& player,
+                               std::function<void()> onDeath,
                                std::function<void()> onRespawn)
-  : m_scheduler(scheduler), m_player(player), m_onRespawn(std::move(onRespawn)),
+  : m_scheduler(scheduler), m_player(player),
+    m_onDeath(std::move(onDeath)), m_onRespawn(std::move(onRespawn)),
     m_hitSubscription(forge::EventBus::subscribeScoped<forge::EntityHitEvent>(
       [this](const forge::EntityHitEvent& e) {
         const float stop = isHeavyHit(e) ? k_hitStopHeavy : k_hitStopLight;
@@ -67,6 +69,7 @@ forge::FrameGate GameFlowSystem::step(float dt) {
 
   if (!m_player.isAlive()) {
     enter(State::DeathSequence, k_deathDuration);
+    if (m_onDeath) m_onDeath();
     LOG_INFO("[Flow] Death sequence started");
     return FrameGate::SequenceHold;
   }

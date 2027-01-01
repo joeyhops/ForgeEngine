@@ -114,6 +114,8 @@ void Application::initSystems() {
   m_flags = std::make_unique<FlagManager>();
 
   m_physicsSystem = std::make_unique<PhysicsSystem>(*m_physics);
+  m_physicsSystem->SetGates(static_cast<GateMask>(
+    k_gateRunOnly | GateBit(FrameGate::Sequence)));
   m_scheduler.AddWorldSystem(*m_physicsSystem, k_orderPhysics);
   m_scheduler.AddWorldSystem(*m_combat, k_orderCombat);
 
