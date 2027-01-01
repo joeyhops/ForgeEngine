@@ -1,0 +1,7 @@
+{
+  "type": "moveset", "id": "test_moveset", "version": 1,
+  "clips": {
+    "r1": { "clip": "anim/test/slash.glb", "tae": "slash.greatsword" },
+    "idle": { "clip": "anim/test/idle.glb" }
+  }
+}

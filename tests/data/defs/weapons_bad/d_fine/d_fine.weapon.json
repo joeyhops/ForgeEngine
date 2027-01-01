@@ -1,0 +1,1 @@
+{ "type": "weapon", "id": "fine", "version": 1, "boneAttach": "weapon_r", "attacks": { "r1": { "damage": 10.0 } } }

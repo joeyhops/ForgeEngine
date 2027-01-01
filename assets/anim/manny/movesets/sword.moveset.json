@@ -1,0 +1,9 @@
+{
+  "type": "moveset",
+  "id": "sword",
+  "version": 1,
+  "clips": {
+    "r1": { "clip": "anim/movesets/sword/slash_1.glb" },
+    "r1_2": { "clip": "anim/movesets/sword/stab_1.glb" }
+  }
+}

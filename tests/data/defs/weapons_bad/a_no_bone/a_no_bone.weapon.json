@@ -1,0 +1,1 @@
+{ "type": "weapon", "id": "no_bone", "version": 1, "attacks": { "r1": { "damage": 10.0 } } }

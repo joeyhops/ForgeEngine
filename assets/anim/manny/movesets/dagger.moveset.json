@@ -1,0 +1,8 @@
+{
+  "type": "moveset",
+  "id": "dagger",
+  "version": 1,
+  "clips": {
+    "r1": { "clip": "anim/movesets/dagger/ybot_slash.glb" }
+  }
+}
