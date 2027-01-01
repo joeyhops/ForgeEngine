@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <stdexcept>
 #include <cstring>
 #include <cassert>
@@ -148,11 +149,26 @@ void Application::shutdownSystems() {
   glfwTerminate();
 }
 
+namespace {
+
+constexpr float k_tick = PhysicsWorld::k_fixedStep; // 1/60s
+constexpr int k_maxTicksPerFrame = 6;
+
+float snapToRefresh(float dt) {
+  constexpr float k_tolerance = 0.0005f;
+  for (float target : { 1.0f / 120.0f, 1.0f / 60.0f, 1.0f / 30.0f })
+    if (std::abs(dt - target) < k_tolerance) return target;
+  return dt;
+}
+
+}
+
 void Application::run() {
   // Call init where it is actually initialized
   onInit();
   m_scheduler.FlushLifecycle();
   auto lastTime = std::chrono::high_resolution_clock::now();
+  float accumulator = 0.0f;
 
   while (m_running && !glfwWindowShouldClose(m_window)) {
     auto now = std::chrono::high_resolution_clock::now();
@@ -174,8 +190,14 @@ void Application::run() {
       continue;
     }
     onUpdate(dt);
-    m_scheduler.RunFrame(dt);
-
+    accumulator += snapToRefresh(dt);
+    int ticks = 0;
+    while (accumulator >= k_tick && ticks < k_maxTicksPerFrame) {
+      m_scheduler.RunFrame(k_tick);
+      accumulator -= k_tick;
+      ++ticks;
+    }
+    if (ticks == k_maxTicksPerFrame) accumulator = 0.0f;
     // build ImGui panels for this frame (must come before onRender so
     // the game can push its own panels in onRender if needed later)
     m_debugUI->begin(dt);
