@@ -1,0 +1,40 @@
+{
+  "type": "weapon",
+  "id": "longsword",
+  "version": 1,
+  "mesh": "longsword.glb",
+  "material": {
+    "albedo": "textures/Sword_BaseColor.png",
+    "normalMap": "textures/Sword_Normal.png",
+    "metallicMap": "textures/Sword_Metallic.png",
+    "roughnessMap": "textures/Sword_Roughness.png"
+  },
+  "boneAttach": "weapon_h_r",
+  "meshOffset": {
+    "pos": [
+      -0.028999999165534973,
+      0.039000000804662704,
+      0.08500000089406967
+    ],
+    "rot": [
+      -50.0,
+      0.0,
+      0.0
+    ]
+  },
+  "movesetId": "sword2",
+  "attacks": {
+    "r1": {
+      "damage": 120.0,
+      "damageType": "slash",
+      "poiseDamage": 30.0,
+      "staminaCost": 25.0
+    },
+    "r2": {
+      "damage": 200.0,
+      "damageType": "slash",
+      "poiseDamage": 60.0,
+      "staminaCost": 40.0
+    }
+  }
+}

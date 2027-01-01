@@ -40,8 +40,8 @@ TEST_CASE("Scenario: player graph basic moveset timeline matches the golden",
   FORGE_REQUIRE_REAL_ASSET("anim/manny/idle/am_Stand_Idle_01.glb");
   FORGE_REQUIRE_REAL_ASSET("anim/manny/attacks/Anim_SwordV2_Slash1.glb");
 
-  AssetManager::loadWeaponDefs("data/weapons.json");
-  AssetManager::loadMovesetDefs("data/movesets.json");
+  AssetManager::loadWeaponDefs();
+  AssetManager::loadMovesetDefs();
 
   auto def = GraphDefinition::LoadFromJson("anim/player_graph.json");
   REQUIRE(def);

@@ -1,6 +1,7 @@
 #pragma once
 #include <forge/AnimationClip.h>
 #include <forge/AnimGraph.h>
+#include <forge/MovesetDef.h>
 #include <forge/TaskSystem.h>
 #include <forge/SampledEventsBuffer.h>
 #ifdef FORGE_DEBUG
@@ -33,7 +34,7 @@ public:
   // Load each clip in clipPaths and swap it into any ClipNode in the graph
   // where key == map key Called by EquipmentComponent on equip
   // clipPaths: action key("r1") -> asset-root-relative path to anim
-  void swapMovesetClips(const std::unordered_map<std::string, std::string>& clipPaths);
+  void swapMovesetClips(const std::unordered_map<std::string, MovesetClip>& clips);
 
   AnimParamTable& getParams() { return m_params; }
   const AnimParamTable& getParams() const { return m_params; }

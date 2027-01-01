@@ -23,6 +23,7 @@ jobs:
       # Must match ci/vcpkg.json's builtin-baseline (your local vcpkg checkout)
       VCPKG_COMMIT: fe64a3a4ed27f531f10835a15d22fd0c9ad7af7e
       VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/vcpkg-cache,readwrite
+      VCPKG_OVERLAY_PORTS: ${{ github.workspace }}/vcpkg-overlay
       CC: clang-21
       CXX: clang++-21
 
@@ -52,9 +53,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: vcpkg-cache
-          key: vcpkg-${{ runner.os }}-clang21-${{ env.VCPKG_COMMIT }}-${{ hashFiles('ci/vcpkg.json') }}
+          key: vcpkg-${{ runner.os }}-clang21-v2-${{ env.VCPKG_COMMIT }}-${{ hashFiles('ci/vcpkg.json') }}
           restore-keys: |
-            vcpkg-${{ runner.os }}-clang21-${{ env.VCPKG_COMMIT }}-
+            vcpkg-${{ runner.os }}-clang21-v2-${{ env.VCPKG_COMMIT }}-
 
       - name: Bootstrap vcpkg at the pinned commit
         run: |
@@ -63,13 +64,27 @@ jobs:
           "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
           mkdir -p vcpkg-cache
 
+      # GitHub now serves different bytes for kubazip 0.3.7 than the pinned port
+      # expects. Delete this step once VCPKG_COMMIT moves past 2026-12-14
+      - name: Patch kubazip archive hash
+        env:
+          OLD: fb5841f11fa5a7f6f1457952d57b61349ad2bcdda0b2b7b0045655a03bd6c743ad3b68cc510147b3b9bbd1962f753d46f66d251df82bf6dc65c117dd23b8e743
+          NEW: 287bcb5c5441523c874c2bedd77fb63247a428fc9284affb3630c0490cef413b45af1ac512785b913072c24ead65c6437f1120064927f25ab57fbe8696608e3e
+        run: |
+          mkdir -p "$VCPKG_OVERLAY_PORTS"
+          cp -r "$VCPKG_ROOT/ports/kubazip" "$VCPKG_OVERLAY_PORTS/"
+          sed -i "s/$OLD/$NEW/" "$VCPKG_OVERLAY_PORTS/kubazip/portfile.cmake"
+          grep -q "$NEW" "$VCPKG_OVERLAY_PORTS/kubazip/portfile.cmake"
+
+
       - name: Configure (vcpkg installs ci/vcpkg.json here)
+        id: configure
         run: cmake --preset ci-linux
 
       # Saved straight after configure, even if later steps fail, so a red test
       # run never throws away a 40 minute dependency build
       - name: Save vcpkg binary cache
-        if: always() && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        if: always() && steps.configure.outcome == 'success' && steps.vcpkg-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: vcpkg-cache

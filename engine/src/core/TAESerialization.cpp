@@ -157,7 +157,7 @@ std::vector<AnimEvent> TAESerialization::load(const std::string& absPath) {
 
 bool TAESerialization::save(const std::string& absPath, const AnimationClip& clip) {
   nlohmann::json j;
-  j["clip"] = clip.name;
+  j["clip"] = clip.sourcePath.empty() ? clip.name : clip.sourcePath;
   j["rootBone"] = clip.rootBoneName;
   j["extractRootY"] = clip.extractRootY;
 

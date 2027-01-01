@@ -20,7 +20,7 @@ struct ClearAssetsOnExit {
 TEST_CASE("AssetManager loads weapon definitions with attacks and mesh offset",
           "[component][assets][defs]") {
   ClearAssetsOnExit guard;
-  AssetManager::loadWeaponDefs(dataFile("defs/weapons_ok.json"));
+  AssetManager::loadWeaponDefs(dataFile("defs/weapons_ok"));
 
   const WeaponDef* w = AssetManager::getWeaponDef("test_blade");
   REQUIRE(w != nullptr);
@@ -38,20 +38,50 @@ TEST_CASE("AssetManager loads weapon definitions with attacks and mesh offset",
   CHECK(AssetManager::getWeaponDef("nope") == nullptr);
 }
 
+TEST_CASE("Weapon manifest paths are relative to the manifest's folder",
+          "[component][assets][defs]") {
+  ClearAssetsOnExit guard;
+  const std::string dir = dataFile("defs/weapons_ok");
+  AssetManager::loadWeaponDefs(dir);
+
+  const WeaponDef* w = AssetManager::getWeaponDef("test_blade");
+  REQUIRE(w != nullptr);
+  CHECK(w->manifestPath == dir + "/test_blade/test_blade.weapon.json");
+  CHECK(w->meshPath == dir + "/test_blade/test_blade.glb");
+  REQUIRE(w->material.has_value());
+  CHECK(w->material->albedoPath == dir + "/test_blade/textures/a.png");
+  CHECK(w->material->normalMapPath == dir + "/shared/n.png");
+  CHECK(w->material->metallicMapPath.empty());
+  CHECK(w->material->roughness == 0.25f);
+}
+
 TEST_CASE("AssetManager loads moveset definitions",
           "[component][assets][defs]") {
   ClearAssetsOnExit guard;
-  AssetManager::loadMovesetDefs(dataFile("defs/movesets_ok.json"));
+  AssetManager::loadMovesetDefs(dataFile("defs/movesets_ok"));
   const MovesetDef* m = AssetManager::getMovesetDef("test_moveset");
   REQUIRE(m != nullptr);
   CHECK(m->clips.size() == 2);
-  CHECK(m->clips.at("r1") == "anim/test/r1.glb");
+  CHECK(m->clips.at("r1").path == "anim/test/slash.glb");
+  CHECK(m->clips.at("r1").tae == "slash.greatsword");
+  CHECK(m->clips.at("idle").tae.empty());
 }
 
-// parseEntry throws on a missing boneAttach inside the loop, uncaught
-TEST_CASE("AssetManager skips a malformed weapon entry instead of throwing",
+TEST_CASE("A sidecar is named after its clip unless a variant is named",
+          "[component][assets][tae]") {
+  CHECK(AssetManager::taeSidecarPath("anim/test/slash.glb") == "anim/test/tae/slash.tae.json");
+  CHECK(AssetManager::taeSidecarPath("anim/test/slash.glb", "slash.greatsword") ==
+        "anim/test/tae/slash.greatsword.tae.json");
+}
+
+// The folder holds five manifests: no boneAttach, wrong type, version from the future,
+// a good one, and a second one with the good one's id
+TEST_CASE("AssetManager skips a bad weapon manifest and keeps the rest",
           "[component][assets][defs][bug:F4]") {
   ClearAssetsOnExit guard;
-  CHECK_NOTHROW(AssetManager::loadWeaponDefs(dataFile("defs/weapons_missing_bone.json")));
-  CHECK(AssetManager::getWeaponDef("fine") != nullptr);
+  CHECK_NOTHROW(AssetManager::loadWeaponDefs(dataFile("defs/weapons_bad")));
+  CHECK(AssetManager::getAllWeaponDefs().size() == 1);
+  const WeaponDef* fine = AssetManager::getWeaponDef("fine");
+  REQUIRE(fine != nullptr);
+  CHECK(fine->boneAttach == "weapon_r"); // the first file with an id wins
 }

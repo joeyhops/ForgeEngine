@@ -299,7 +299,7 @@ void TaeEditorUI::drawWelcomeScreen() {
   ImGui::Spacing();
   ImGui::Text("  File > Load Reference Model          load a character GLB/FBX to preview against");
   ImGui::Text("  File > Open Animation Browser        browse a folder of GLB/FBX animations");
-  ImGui::Text("  File > Open Moveset Action           load from a registered moveset (movesets.json)");
+  ImGui::Text("  File > Open Moveset Action           load from a *.moveset.json under anim/");
   ImGui::Spacing();
   ImGui::Text("  Moveset > New Moveset                start building a moveset from scratch");
   ImGui::End();
@@ -416,7 +416,7 @@ void TaeEditorUI::drawOpenDialog() {
 }
 
 // ---------------------------------------------------------------------------
-// Open Moveset Action dialog (unchanged from original, reads from movesets.json)
+// Open Moveset Action dialog (lists every *.moveset.json under anim/)
 // ---------------------------------------------------------------------------
 
 void TaeEditorUI::drawOpenMovesetDialog() {
@@ -453,7 +453,7 @@ void TaeEditorUI::drawOpenMovesetDialog() {
 
   if (sortedMovesets.empty()) {
     ImGui::TextColored({ 1.0f, 0.4f, 0.4f, 1.0f },
-                       "No movesets loaded. Check assets/data/movesets.json");
+                       "No movesets loaded. Check assets/anim for *.moveset.json");
     if (ImGui::Button("Cancel", { 80.0f, 0.0f }))
       m_showMovesetDialog = false;
     ImGui::End(); return;
@@ -506,7 +506,7 @@ void TaeEditorUI::drawOpenMovesetDialog() {
       }
       ImGui::EndCombo();
     }
-    const std::string& resolvedPath = selectedMoveset->clips.at(actionKeys[m_selectedActionIdx]);
+    const std::string& resolvedPath = selectedMoveset->clips.at(actionKeys[m_selectedActionIdx]).path;
     ImGui::SameLine(0.0f, 12.0f);
     ImGui::TextDisabled("%s", resolvedPath.c_str());
   }
@@ -759,7 +759,7 @@ void TaeEditorUI::drawMovesetEditorPanel() {
       ImGui::TableSetColumnIndex(2);
       if (ImGui::SmallButton("Preview")) {
         if (m_app.hasModel())
-          m_app.loadClipFromPath(entry.clipPath, entry.actionKey);
+          m_app.loadClipFromPath(entry.clipPath, entry.tae);
       }
 
       // Col 3: Remove button
@@ -828,7 +828,7 @@ void TaeEditorUI::drawNewMovesetDialog() {
   ImGui::InputText("##newpath", m_newMovesetOutputPathBuff, sizeof(m_newMovesetOutputPathBuff));
 
   ImGui::Spacing();
-  ImGui::TextDisabled("Tip: e.g. data/movesets/greatsword.moveset.json");
+  ImGui::TextDisabled("Tip: e.g. anim/manny/movesets/greatsword.moveset.json");
   ImGui::Spacing();
 
   bool canCreate = m_newMovesetIdBuff[0] != '\0';
@@ -876,7 +876,7 @@ void TaeEditorUI::drawLoadMovesetEditDialog() {
   }
 
   if (sorted.empty()) {
-    ImGui::TextColored({ 1.0f, 0.4f, 0.4f, 1.0f }, "No movesets in movesets.json");
+    ImGui::TextColored({ 1.0f, 0.4f, 0.4f, 1.0f }, "No *.moveset.json under anim/");
     if (ImGui::Button("Close")) m_showLoadMovesetEditDialog = false;
     ImGui::End(); return;
   }
@@ -939,7 +939,7 @@ void TaeEditorUI::drawSaveMovesetDialog() {
                                 sizeof(m_saveMovesetPathBuff),
                                 ImGuiInputTextFlags_EnterReturnsTrue);
   ImGui::Spacing();
-  ImGui::TextDisabled("e.g.  data/movesets/sword.moveset.json");
+  ImGui::TextDisabled("e.g.  anim/manny/movesets/sword2.moveset.json");
   ImGui::Spacing();
 
   bool save = ImGui::Button("Save", { 80.0f, 0.0f });
@@ -1014,7 +1014,7 @@ void TaeEditorUI::drawWeaponPreviewPanel() {
 
     ImGui::Spacing();
 
-    const char* saveLabel = edit.dirty ? "Save to weapons.json *" : "Save to weapons.json";
+    const char* saveLabel = edit.dirty ? "Save to manifest *" : "Save to manifest";
     if (ImGui::Button(saveLabel))
       m_app.saveWeaponOffset();
 

@@ -14,6 +14,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <tuple>
 
 namespace fs = std::filesystem;
 
@@ -153,11 +154,8 @@ std::vector<std::string> lintGraph(const std::string& rel) {
         out.push_back(at + ":clip-file-empty");
       } else {
         checkContentPath(out, at + ":clipFile", c->clipFile);
-        if (!c->taeKey.empty()) {
-          const auto sidecar = (fs::path(c->clipFile).parent_path() / "tae" / (c->taeKey + ".tae.json"))
-                                 .generic_string();
-          if (!assetExists(sidecar)) out.push_back(at + ":tae-sidecar-missing");
-        }
+        if (!c->taeKey.empty() && !assetExists(AssetManager::taeSidecarPath(c->clipFile, c->taeKey)))
+          out.push_back(at + ":tae-sidecar-missing");
       }
     } else if (const auto* b = dynamic_cast<const Blend1DNode::Definition*>(d)) {
       if (b->paramName.empty()) out.push_back(at + ":param-empty");
@@ -362,89 +360,116 @@ std::vector<std::string> lintTae(const std::string& rel) {
 
 std::vector<std::string> lintDefs() {
   std::vector<std::string> out;
-  std::set<std::string> movesetIds;
-  std::set<std::string> referencedFiles;
-  std::vector<std::pair<std::string, std::string>> movesetRefs;
 
-  using Visit = std::function<void(const nlohmann::json&, const std::string& where)>;
-  auto forEachEntry = [&](const std::string& manifest, const char* arrayKey, const Visit& visit) {
-    const auto j = readJson(assetDir() / manifest);
-    if (!j) {
-      out.push_back(manifest + ":unparseable");
-      return;
-    }
-    if (!j->contains(arrayKey) || !(*j)[arrayKey].is_array()) {
-      out.push_back(manifest + ":no-" + arrayKey + "-array");
-      return;
-    }
-    const auto& arr = (*j)[arrayKey];
-    for (size_t i = 0; i < arr.size(); ++i) {
-      const std::string where = manifest + ":entry" + std::to_string(i);
+  using Visit = std::function<void(const nlohmann::json&, const std::string& rel, const std::string& tag)>;
+  auto forEachManifest = [&](const std::string& dir, const std::string& type, const Visit& visit) {
+    std::set<std::string> ids;
+    const std::string suffix = "." + type + ".json";
+    for (const auto& rel : findAssetFiles(dir, suffix, true)) {
+      const auto j = readJson(assetDir() / rel);
+      if (!j) {
+        out.push_back(rel + ":unparseable");
+        continue;
+      }
       try {
-        if (arr[i].contains("file")) {
-          const std::string fileRel = arr[i]["file"].get<std::string>();
-          referencedFiles.insert(fileRel);
-          const auto ext = readJson(assetDir() / fileRel);
-          if (!ext) {
-            out.push_back(where + ":file-unreadable");
-            continue;
-          }
-          visit(*ext, fileRel);
-        } else {
-          visit(arr[i], where);
-        }
+        const std::string id = j->value("id", std::string{});
+        if (j->value("type", std::string{}) != type) out.push_back(rel + ":wrong-type");
+        if (j->value("version", 0) != 1) out.push_back(rel + ":wrong-version");
+        if (fs::path(rel).filename().string() != id + suffix) out.push_back(rel + ":id-is-not-the-file-name");
+        if (!ids.insert(id).second) out.push_back(rel + ":duplicate-id");
+        visit(*j, rel, type + ":" + id);
       } catch (const nlohmann::json::exception&) {
-        out.push_back(where + ":malformed");
+        out.push_back(rel + ":malformed");
       }
     }
+    return ids;
   };
 
-  forEachEntry("data/movesets.json", "movesets", [&](const nlohmann::json& m, const std::string& where) {
-    const std::string id = m.value("id", std::string{});
-    if (id.empty()) {
-      out.push_back(where + ":moveset-id-missing");
-      return;
-    }
-    const std::string tag = "moveset:" + id;
-    // AssetManager silently lets the later entry win
-    if (!movesetIds.insert(id).second) out.push_back(tag + ":duplicate-id");
-    if (m.contains("clips") && m["clips"].is_object()) {
-      for (const auto& [key, path] : m["clips"].items()) {
-        if (!path.is_string()) {
-          out.push_back(tag + ":" + key + ":not-a-path");
-          continue;
-        }
-        checkContentPath(out, tag + ":" + key, path.get<std::string>());
+  const auto movesetIds = forEachManifest("anim", "moveset",
+    [&](const nlohmann::json& m, const std::string&, const std::string& tag) {
+      for (const auto& [key, c] : m.at("clips").items()) {
+        const std::string where = tag + ":" + key;
+        const auto clip = c.at("clip").get<std::string>();
+        checkContentPath(out, where, clip);
+        const std::string tae = c.value("tae", std::string{});
+        if (tae.empty()) continue;
+        if (tae.rfind(fs::path(clip).stem().string() + ".", 0) != 0)
+          out.push_back(where + ":tae-not-named-after-clip");
+        if (!assetExists(AssetManager::taeSidecarPath(clip, tae))) out.push_back(where + ":tae-sidecar-missing");
       }
-    }
-  });
+    });
 
-  forEachEntry("data/weapons.json", "weapons", [&](const nlohmann::json& w, const std::string& where) {
-    const std::string id = w.value("id", std::string{});
-    if (id.empty()) {
-      out.push_back(where + ":weapon-id-missing");
-      return;
-    }
-    const std::string tag = "weapon:" + id;
-    if (!w.contains("boneAttach")) out.push_back(tag + ":no-boneAttach");
-    if (!w.contains("attacks") || !w["attacks"].is_object() || w["attacks"].empty())
-      out.push_back(tag + ":no-attacks");
-    else if (!w["attacks"].contains("r1"))
-      out.push_back(tag + ":no-r1-attack");
-    const std::string mesh = w.value("mesh", std::string{});
-    if (!mesh.empty()) checkContentPath(out, tag + ":mesh", mesh);
-    const std::string moveset = w.value("movesetId", std::string{});
-    if (!moveset.empty()) movesetRefs.emplace_back(tag, moveset);
-  });
+  // The loader ignores keys it does not know, so a leftover like startupTime sits in the
+  // file looking like it does something
+  const std::set<std::string> attackKeys = { "damage", "poiseDamage", "staminaCost", "damageType" };
 
-  for (const auto& [tag, mid] : movesetRefs)
-    if (!movesetIds.count(mid)) out.push_back(tag + ":unknown-moveset-" + mid);
+  forEachManifest("weapons", "weapon",
+    [&](const nlohmann::json& w, const std::string& rel, const std::string& tag) {
+      const fs::path folder = fs::path(rel).parent_path();
+      if (folder.filename().string() != w.value("id", std::string{}))
+        out.push_back(rel + ":id-is-not-the-folder-name");
+      auto checkLocal = [&](const std::string& what, const std::string& path) {
+        checkContentPath(out, tag + ":" + what, (folder / path).lexically_normal().generic_string());
+      };
 
-  for (const char* dir : { "data/movesets", "data/weapons" })
-    for (const auto& rel : findAssetFiles(dir, ".json", false))
-      if (!referencedFiles.count(rel)) out.push_back(rel + ":not-referenced-by-manifest");
+      if (!w.contains("boneAttach")) out.push_back(tag + ":no-boneAttach");
+      if (w.contains("mesh")) checkLocal("mesh", w["mesh"].get<std::string>());
+      if (w.contains("material"))
+        for (const char* key : { "albedo", "normalMap", "metallicMap", "roughnessMap", "aoMap" })
+          if (w["material"].contains(key)) checkLocal(key, w["material"][key].get<std::string>());
+
+      const auto attacks = w.value("attacks", nlohmann::json::object());
+      if (!attacks.contains("r1")) out.push_back(tag + ":no-r1-attack");
+      for (const auto& [name, attack] : attacks.items())
+        for (const auto& [key, value] : attack.items())
+          if (!attackKeys.count(key)) out.push_back(tag + ":" + name + ":unknown-key-" + key);
+
+      const std::string moveset = w.value("movesetId", std::string{});
+      if (!moveset.empty() && !movesetIds.count(moveset)) out.push_back(tag + ":unknown-moveset-" + moveset);
+    });
 
   return out;
+}
+
+std::vector<ClipRef> collectClipRefs() {
+  std::set<std::tuple<std::string, std::string, std::string>> unique;
+
+  for (const auto& graph : findAssetFiles("anim", ".json", false)) {
+    auto def = GraphDefinition::LoadFromJson(graph);
+    if (!def) continue;
+    for (const auto& d : def->m_nodeDefs)
+      if (const auto* c = dynamic_cast<const ClipNode::Definition*>(d.get()); c && !c->clipFile.empty())
+        unique.emplace(c->clipFile, c->clipName, c->taeKey);
+  }
+
+  AssetManager::loadMovesetDefs();
+  for (const auto& [id, moveset] : AssetManager::getAllMovesetDefs())
+    for (const auto& [actionKey, clip] : moveset.clips)
+      unique.emplace(clip.path, std::string{}, clip.tae);
+
+  std::vector<ClipRef> out;
+  for (const auto& [p, n, k] : unique) out.push_back({ p, n, k });
+  return out;
+}
+
+std::vector<std::string> lintTaeOwner(const std::string& rel, const std::set<std::string>& usedSidecars) {
+  const auto j = readJson(assetDir() / rel);
+  if (!j || !j->is_object()) return {}; // lintTae reports it
+  const auto field = j->find("clip");
+  if (field == j->end() || !field->is_string()) return { rel + ":clip-field-missing" };
+
+  const std::string clip = field->get<std::string>();
+  const std::string stem = fs::path(clip).stem().string();
+  std::string name = fs::path(rel).filename().string();
+  name.resize(name.size() - std::string(".tae.json").size());
+
+  // <stem>.tae.json, or <stem>.<variant>.tae.json, in the tae/ folder beside the clip
+  const bool variant = name.rfind(stem + ".", 0) == 0;
+  if ((name != stem && !variant) || AssetManager::taeSidecarPath(clip, name) != rel)
+    return { rel + ":clip-field-mismatch" };
+  if (!assetExists(clip)) return { rel + ":orphan-clip-missing" };
+  if (variant && !usedSidecars.count(rel)) return { rel + ":variant-not-used" };
+  return {};
 }
 
 }

@@ -2,45 +2,14 @@
 #include "support/ContentLint.h"
 #include "support/TestPaths.h"
 
-#include <forge/AnimGraph.h>
 #include <forge/AssetManager.h>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <cmath>
-#include <set>
-#include <tuple>
 
 using namespace forge;
 using namespace forge::test;
-
-namespace {
-
-struct ClipRef { std::string path, clipName, taeKey; };
-
-std::vector<ClipRef> collectClipRefs() {
-  std::set<std::tuple<std::string, std::string, std::string>> unique;
-
-  for (const auto& graph : findAssetFiles("anim", ".json", false)) {
-    auto def = GraphDefinition::LoadFromJson(graph);
-    if (!def) continue;
-    for (const auto& d : def->m_nodeDefs)
-      if (const auto* c = dynamic_cast<const ClipNode::Definition*>(d.get()); c && !c->clipFile.empty())
-        unique.emplace(c->clipFile, c->clipName, c->taeKey);
-  }
-
-  // Moveset swaps load with taeKey = action key (Animator::swapMovesetClips)
-  AssetManager::loadMovesetDefs("data/movesets.json");
-  for (const auto& [id, moveset] : AssetManager::getAllMovesetDefs())
-    for (const auto& [actionKey, path] : moveset.clips)
-      unique.emplace(path, std::string{}, actionKey);
-
-  std::vector<ClipRef> out;
-  for (const auto& [p, n, k] : unique) out.push_back({ p, n, k });
-  return out;
-}
-
-}
 
 TEST_CASE("Content: TAE events fit inside the clips they annotate (against baseline)",
           "[content][tae][lfs][slow]") {

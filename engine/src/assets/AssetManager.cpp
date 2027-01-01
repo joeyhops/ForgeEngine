@@ -15,8 +15,11 @@
 #include <assimp/scene.h>
 #include <assimp/postprocess.h>
 #include <assimp/config.h>
+
+#include <algorithm>
 #include <map>
 #include <memory>
+#include <vector>
 #include <string>
 #include <functional>
 #include <unordered_map>
@@ -104,6 +107,76 @@ static void applyMaterialJSON(forge::Material& mat, const nlohmann::json& j) {
     mat.roughness = j["roughness"].get<float>();
 }
 
+// helper: textures for a material that came out of a manifest
+static Material buildMaterial(const MaterialDefinition& def){
+  auto texture = [](const std::string& path) {
+    return path.empty() ? nullptr : AssetManager::loadTexture(path);
+  };
+  Material mat;
+  mat.albedo = texture(def.albedoPath);
+  mat.normalMap = texture(def.normalMapPath);
+  mat.metallicMap = texture(def.metallicMapPath);
+  mat.roughnessMap = texture(def.roughnessMapPath);
+  mat.aoMap = texture(def.aoMapPath);
+  mat.albedoTint = def.albedoTint;
+  mat.metallic = def.metallic;
+  mat.roughness = def.roughness;
+  return mat;
+}
+
+
+// Asset manifests
+// Every manifest starts with the same three fields: type, id, and version
+
+// Helper: a path written inside a manifest, relaitve to that manifests folder
+static std::string resolveManifestPath(const std::string& manifestPath, const std::string& path) {
+  if (path.empty()) return path;
+  return (fs::path(manifestPath).parent_path() / path).lexically_normal().generic_string();
+}
+
+// Helper: every file under dir whose name ends in suffix, sorted so load order never 
+// depends on filesystem
+static std::vector<std::string> findManifests(const std::string& dir, const std::string& suffix) {
+  std::vector<std::string> out;
+  const fs::path root = AssetManager::resolvePath(dir);
+  std::error_code ec;
+  for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+    const std::string name = it->path().filename().string();
+    if (it->is_regular_file() && name.size() > suffix.size() && name.ends_with(suffix) && name[0] != '.')
+      out.push_back((fs::path(dir) / it->path().lexically_relative(root)).generic_string());
+  }
+  if (ec) LOG_ERROR("[AssetManager] Cannot read folder '{}': {}", root.string(), ec.message());
+  std::sort(out.begin(), out.end());
+  return out;
+}
+
+// Helper: reads each manifest under dir, checks the header, and hands it to parse(json, path).
+// One bad file is reported, and skipped the rest still load
+template <typename Parse>
+static void forEachManifest(const std::string& dir, const std::string& type, int newestVersion, Parse&& parse) {
+  std::unordered_map<std::string, std::string> seen; // id -> manifest
+  for (const std::string& path : findManifests(dir, "." + type + ".json")) {
+    try {
+      std::ifstream file(AssetManager::resolvePath(path));
+      if (!file.is_open()) throw std::runtime_error("cannot open file");
+      const nlohmann::json j = nlohmann::json::parse(file);
+
+      if (const auto t = j.at("type").get<std::string>(); t != type)
+        throw std::runtime_error("type is '" + t + "', expected '" + type + "'");
+      if (const int v = j.at("version").get<int>(); v < 1 || v > newestVersion)
+        throw std::runtime_error("version " + std::to_string(v) + " is not supported");
+      const auto id = j.at("id").get<std::string>();
+      if (const auto it = seen.find(id); it != seen.end())
+        throw std::runtime_error("id '" + id + "' is already used by '" + it->second + "'");
+
+      parse(j, path);
+      seen.emplace(id, path);
+    } catch (const std::exception& e) { // JSON errors and the throws above
+      LOG_ERROR("[AssetManager] Skipping '{}': {}", path, e.what());
+    }
+  }  
+}
+
 // Config
 void AssetManager::setAssetRoot(const std::string& root) {
   s_assetRoot = root;
@@ -129,6 +202,12 @@ std::string AssetManager::resolvePath(const std::string& rel) {
     return rel;
 
   return s_assetRoot + rel;
+}
+
+std::string AssetManager::toAssetPath(const std::string& path) {
+  if (!s_assetRoot.empty() && path.rfind(s_assetRoot, 0) == 0)
+    return path.substr(s_assetRoot.size());
+  return path;
 }
 
 std::shared_ptr<Shader> AssetManager::loadShader(
@@ -396,6 +475,17 @@ ModelData AssetManager::loadModel(const std::string& path) {
 
   s_models[path] = result;
   return result;
+}
+
+ModelData AssetManager::loadWeaponModel(const WeaponDef& def) {
+  if (def.meshPath.empty()) return {};
+  ModelData model = loadModel(def.meshPath);
+  if (def.material) {
+    const Material mat = buildMaterial(*def.material);
+    for (auto& sub : model.subMeshes)
+      sub.material = mat;
+  }
+  return model;
 }
 
 SkinnedModelData AssetManager::loadSkinnedModel(const std::string& path) {
@@ -690,6 +780,12 @@ SkinnedModelData AssetManager::loadSkinnedModel(const std::string& path) {
   return result;
 }
 
+std::string AssetManager::taeSidecarPath(const std::string& clipPath, const std::string& taeKey) {
+  const fs::path clip(clipPath);
+  const std::string name = taeKey.empty() ? clip.stem().string() : taeKey;
+  return (clip.parent_path() / "tae" / (name + ".tae.json")).generic_string();
+}
+
 std::shared_ptr<AnimationClip> AssetManager::loadAnimationClip(
     const std::string& path,
     const std::string& clipName,
@@ -739,6 +835,7 @@ std::shared_ptr<AnimationClip> AssetManager::loadAnimationClip(
  
   auto clip = std::make_shared<AnimationClip>();
   clip->name        = clipName.empty() ? std::string(anim->mName.C_Str()) : clipName;
+  clip->sourcePath = toAssetPath(path);
   clip->ticksPerSec = ticksPerSec;
   clip->duration    = static_cast<float>(anim->mDuration) / ticksPerSec;
  
@@ -806,14 +903,7 @@ std::shared_ptr<AnimationClip> AssetManager::loadAnimationClip(
            clip->name, clip->duration, maxKey, clip->duration - maxKey,
             (clip->duration - maxKey) * ticksPerSec);
   
-  fs::path clipFsPath(path);
-  std::string sidecarStem = taeKey.empty() ? clipFsPath.stem().string() : taeKey;
-  std::string sidecarRel = (clipFsPath.parent_path()
-                            / "tae"
-                            / (sidecarStem + ".tae.json"))
-    .generic_string();
-
-  std::string sidecarAbs = resolvePath(sidecarRel);
+  std::string sidecarAbs = resolvePath(taeSidecarPath(path, taeKey));
 
   if (fs::exists(sidecarAbs)) {
     std::string rootBone;
@@ -829,6 +919,85 @@ std::shared_ptr<AnimationClip> AssetManager::loadAnimationClip(
   return clip;
 }
 
+
+void AssetManager::loadWeaponDefs(const std::string& dir) {
+  forEachManifest(dir, "weapon", 1, [](const nlohmann::json& entry, const std::string& manifestPath) {
+    WeaponDef def;
+    def.id = entry.at("id").get<std::string>();
+    def.manifestPath = manifestPath;
+    def.meshPath = resolveManifestPath(manifestPath, entry.value("mesh", ""));
+
+    if (entry.contains("boneAttach"))
+      def.boneAttach = entry.at("boneAttach").get<std::string>();
+    else
+      throw std::runtime_error("missing boneAttach");
+
+    if (entry.contains("material")) {
+      const auto& m = entry.at("material");
+      auto texture = [&](const char* key) {
+        return resolveManifestPath(manifestPath, m.value(key,  ""));
+      };
+      MaterialDefinition mat;
+      mat.albedoPath = texture("albedo");
+      mat.normalMapPath = texture("normalMap");
+      mat.metallicMapPath = texture("metallicMap");
+      mat.roughnessMapPath = texture("roughnessMap");
+      mat.aoMapPath =  texture("aoMap");
+      if (m.contains("albedoTint")) {
+        const auto& t = m.at("albedoTint");
+        mat.albedoTint = { t.at(0).get<float>(), t.at(1).get<float>(), t.at(2).get<float>() };
+      }
+      mat.metallic = m.value("metallic", mat.metallic);
+      mat.roughness = m.value("roughness", mat.roughness);
+      def.material = mat;
+    }
+
+    if (entry.contains("meshOffset")) {
+      const auto& mo = entry.at("meshOffset");
+      glm::vec3 pos(0.0f), scale(1.0f);
+      glm::quat rot = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+
+      if (mo.contains("pos")) {
+        auto& p = mo.at("pos");
+        pos = { p[0], p[1], p[2] };
+      }
+      if (mo.contains("rot")) {
+        auto& r = mo.at("rot");
+        glm::vec3 euler(r[0], r[1], r[2]);
+        rot = glm::quat(glm::radians(euler));
+      }
+      if (mo.contains("scale")) {
+        auto& s = mo.at("scale");
+        scale = { s[0], s[1], s[2] };
+      }
+
+      glm::mat4 T = glm::translate(glm::mat4(1.0f), pos);
+      glm::mat4 R = glm::mat4_cast(rot);
+      glm::mat4 S = glm::scale(glm::mat4(1.0f), scale);
+      def.meshOffset = T * R * S;
+    }
+
+    def.movesetId = entry.value("movesetId", "");
+    def.weaponArtId = entry.value("weaponArtId", "");
+
+    for (const auto& [atkName, atkData] : entry.at("attacks").items()) {
+      AttackData atk;
+      atk.name = atkName;
+      atk.damage = atkData.value("damage", atk.damage);
+      atk.poiseDamage = atkData.value("poiseDamage", atk.poiseDamage);
+      atk.staminaCost = atkData.value("staminaCost", atk.staminaCost);
+      atk.damageType = atkData.value("damageType", atk.damageType);
+      def.attacks[atkName] = atk;
+    }
+
+    LOG_INFO("[AssetManager] Loaded weapon def '{}'", def.id);
+    s_weaponDefs[def.id] = std::move(def);
+  });
+  LOG_INFO("[AssetManager] loadWeaponDefs: {} weapons loaded from '{}'", s_weaponDefs.size(), dir);
+}
+
+/**
+*
 void AssetManager::loadWeaponDefs(const std::string& relativePath) {
   std::string fullPath = resolvePath(relativePath);
   std::ifstream file(fullPath);
@@ -926,67 +1095,27 @@ void AssetManager::loadWeaponDefs(const std::string& relativePath) {
 
   LOG_INFO("[AssetManager] loadedWeaponDefs: {} weapons loaded from '{}'", s_weaponDefs.size(), relativePath);
 }
+*/
 
 const WeaponDef* AssetManager::getWeaponDef(const std::string& weaponId) {
   auto it = s_weaponDefs.find(weaponId);
   return (it != s_weaponDefs.end()) ? &it->second : nullptr;
 }
 
-void AssetManager::loadMovesetDefs(const std::string& relativePath) {
-  std::string fullPath = resolvePath(relativePath);
-  std::ifstream file(fullPath);
-  if (!file.is_open()) {
-    LOG_ERROR("[AssetManager] loadMovesetDefs: cannot open '{}'", fullPath);
-    return;
-  }
-
-  nlohmann::json j;
-  try {
-    file >> j;
-  } catch (const nlohmann::json::exception& e) {
-    LOG_ERROR("[AssetManager] loadMovesetDefs: JSON parse error: {}", e.what());
-    return;
-  }
-
-  auto parseEntry = [](const nlohmann::json& entry) {
+void AssetManager::loadMovesetDefs(const std::string& dir) {
+  forEachManifest(dir, "moveset", 1, [](const nlohmann::json& entry, const std::string& manifestPath) {
     MovesetDef def;
     def.id = entry.at("id").get<std::string>();
+    def.manifestPath = manifestPath;
 
-    if (entry.contains("clips")) {
-      for (const auto& [key, path] : entry.at("clips").items())
-        def.clips[key] = path.get<std::string>();
-    }
-    return def;
-  };
+    for (const auto& [key, c] : entry.at("clips").items())
+      def.clips[key] = { c.at("clip").get<std::string>(), c.value("tae", "") };
 
-  for (const auto& m : j.at("movesets")) {
-    nlohmann::json entryJson = m; 
+    LOG_INFO("[AssetManager] Loaded moveset def '{}' ({} clips)", def.id, def.clips.size());
+    s_movesetDefs[def.id] = std::move(def);
+  });
 
-    if (m.contains("file")) {
-      std::string extPath = resolvePath(m.at("file").get<std::string>());
-      std::ifstream extFile(extPath);
-      if (!extFile.is_open()) {
-        LOG_ERROR("[AssetManager] loadMovesetDefs: Could not open '{}'", extPath);
-        continue;
-      }
-      try { extFile >> entryJson; }
-      catch (nlohmann::json::exception& e) {
-        LOG_ERROR("[AssetManager] loadMovesetDefs: parse error in '{}': {}", extPath, e.what());
-        continue;
-      }
-    }
-
-    try {
-      MovesetDef def = parseEntry(entryJson);
-      std::string defId = def.id;
-      s_movesetDefs[defId] = std::move(def);
-      LOG_INFO("[AssetManager] Loaded Moveset Def {} ({} clips)", defId, s_movesetDefs[defId].clips.size());
-    } catch (const std::exception& e) {
-      LOG_ERROR("[AssetManager] loadMovesetDefs: skipping entry: {}", e.what());
-    }
-  }
-  LOG_INFO("[AssetManager] loadMovesetDefs: {} movesets loaded from '{}'",
-           s_movesetDefs.size(), relativePath);
+  LOG_INFO("[AssetManager] loadMovesetDefs: {} movesets loaded from '{}'", s_movesetDefs.size(), dir);
 }
 
 const MovesetDef* AssetManager::getMovesetDef(const std::string& movesetId) {

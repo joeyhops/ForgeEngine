@@ -1,0 +1,25 @@
+{
+  "type": "weapon",
+  "id": "enemy_sword",
+  "version": 1,
+
+  "mesh": "../longsword/longsword.glb",
+  "material": {
+    "albedo": "../longsword/textures/Sword_BaseColor.png",
+    "normalMap": "../longsword/textures/Sword_Normal.png",
+    "metallicMap": "../longsword/textures/Sword_Metallic.png",
+    "roughnessMap": "../longsword/textures/Sword_Roughness.png"
+  },
+
+  "boneAttach": "mixamorig:RightHand",
+  "meshOffset": {
+    "pos": [-0.029, 0.126, 0.032],
+    "rot": [88.5, -100.75, 171.75],
+    "scale": [0.9, 0.9, 0.9]
+  },
+
+  "attacks": {
+    "r1": { "damage": 60.0, "poiseDamage": 20.0, "staminaCost": 15.0, "damageType": "slash" },
+    "r2": { "damage": 110.0, "poiseDamage": 45.0, "staminaCost": 30.0, "damageType": "strike" }
+  }
+}

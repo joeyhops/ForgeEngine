@@ -55,8 +55,8 @@ void ForgeGame::onInit() {
   glfwSetInputMode(getWindow(), GLFW_CURSOR, GLFW_CURSOR_DISABLED);
 
   getFlags().loadFromFile(k_saveFilePath);
-  forge::AssetManager::loadWeaponDefs("data/weapons.json");
-  forge::AssetManager::loadMovesetDefs("data/movesets.json");
+  forge::AssetManager::loadWeaponDefs();
+  forge::AssetManager::loadMovesetDefs();
 
   m_player.setup(getPhysics(), getLua(), getCombat(), getDebugUI());
   m_player.combat->setBodyCapsule(0.3f, 0.9f);
@@ -1588,8 +1588,7 @@ void ForgeGame::spawnWeaponPickup(const glm::vec3& pos, const std::string& weapo
   pickup.transform->setPosition(pos);
 
   // Load weapon mesh
-  if (!def->meshPath.empty())
-    pickup.model = forge::AssetManager::loadModel(def->meshPath);
+  pickup.model = forge::AssetManager::loadWeaponModel(*def);
 
   pickup.trigger = std::make_unique<forge::TriggerVolume>(getPhysics(), pos, 1.0f);
 

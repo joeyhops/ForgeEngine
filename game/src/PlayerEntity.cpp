@@ -1,4 +1,5 @@
 #include "PlayerEntity.h"
+#include "forge/AssetManager.h"
 
 #include <forge/CombatSystem.h>
 #include <forge/DebugUI.h>
@@ -58,8 +59,7 @@ void PlayerEntity::setup(forge::PhysicsWorld& physics,
   equipment->onEquip = [this, &lua](EquipmentComponent::Slot slot, const WeaponDef* def) {
     if (slot == EquipmentComponent::RIGHT_HAND) {
       this->combat->setWeapon(def);
-      if (!def->meshPath.empty())
-        weaponModel = AssetManager::loadModel(def->meshPath);
+      weaponModel = AssetManager::loadWeaponModel(*def);
       lua.callFunction("onPlayerEquip", static_cast<int>(slot), def->id);
     }
   };

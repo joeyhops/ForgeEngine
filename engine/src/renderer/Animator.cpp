@@ -27,18 +27,18 @@ void Animator::setGraph(GraphInstance instance) {
     root->setSkeleton(&m_skeleton);
 }
 
-void Animator::swapMovesetClips(const std::unordered_map<std::string, std::string>& clipPaths) {
-  for (const auto& [actionKey, path] : clipPaths) {
+void Animator::swapMovesetClips(const std::unordered_map<std::string, MovesetClip>& clips) {
+  for (const auto& [actionKey, entry] : clips) {
     const std::vector<ClipNode*>& nodes = m_graphInstance.FindClipsByActionKey(actionKey);
     if (nodes.empty()) {
       LOG_WARN("[Animator] '{}' swapMovesetClips: no node with actionKey '{}' in graph",
                m_ownerName, actionKey);
       continue;
     }
-    auto clip = AssetManager::loadAnimationClip(path, "", actionKey);
+    auto clip = AssetManager::loadAnimationClip(entry.path, "", entry.tae);
     if (!clip) {
       LOG_WARN("[Animator] swapMovesetClips: failed to load clip '{}' for key '{}'",
-               path, actionKey);
+               entry.path, entry.tae);
       continue;
     }
     for (ClipNode* node : nodes)

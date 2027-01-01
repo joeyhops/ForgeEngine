@@ -1,5 +1,5 @@
 {
-  "clip": "root.001|Unreal Take|Base Layer",
+  "clip": "anim/movesets/sword/slash_1.glb",
   "events": [
     {
       "endTime": 0.10000000149011612,

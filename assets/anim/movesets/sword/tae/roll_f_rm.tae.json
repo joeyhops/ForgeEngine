@@ -1,4 +1,5 @@
 {
+  "clip": "anim/movesets/sword/roll_f_rm.glb",
   "rootBone": "root",
   "extractRootY": false,
   "events": [

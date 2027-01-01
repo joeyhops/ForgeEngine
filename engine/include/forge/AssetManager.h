@@ -54,6 +54,8 @@ public:
   static void setAssetRoot(const std::string& root);
   static const std::string& getAssetRoot();
   static std::string resolvePath(const std::string& relativePath);
+  // the reverse: strips the asset root if it starts with it
+  static std::string toAssetPath(const std::string& path);
 
   // Shaders
   // Key is "vert_path|frag_path"
@@ -64,6 +66,10 @@ public:
 
   // Static meshes
   static ModelData loadModel(const std::string& path);
+  // The weapons mesh with material from manifest applied. two weapons
+  // can share a mesh and look different. returns an empty model when the weapon
+  // has no mesh
+  static ModelData loadWeaponModel(const WeaponDef& def);
 
   //Skinned mesh loading
   // Loads mesh geometry + skeleton from a GLB/FBX that contains an armature
@@ -77,6 +83,9 @@ public:
     const std::string& clipName,
     const std::string& taeKey = ""
   );
+  // <clip folder>/tae/<taeKey, or the clips file name>.tae.json
+  // the one place that knows this rule. The editor and content tests call it too.
+  static std::string taeSidecarPath(const std::string& clipPath, const std::string& taeKey = "");
 
   // Textures
   static std::shared_ptr<Texture> loadTexture(const std::string& path);
@@ -89,15 +98,16 @@ public:
   static std::shared_ptr<Texture> loadMapAOTexture(const std::string& bareName);
 
   // Load weapon defs
-  // reads weapons.json file and populates internal def table.
-  // Called once at startup. Path is relative to asset root.
-  static void loadWeaponDefs(const std::string& relativePath);
+  // reads *.weapon.json file from weapons dir and populates internal def table. Paths inside a
+  // weapons manifest are relative to the manifests own folder.
+  // Called once at startup. Dir is relative to the asset root.
+  static void loadWeaponDefs(const std::string& dir = "weapons");
 
   // returns nullptr if weaponId is not found. Does not log, caller logs
   static const WeaponDef* getWeaponDef(const std::string& weaponId);
 
-  // Load Moveset defs - reads movesets.json
-  static void loadMovesetDefs(const std::string& relativePath);
+  // Load Moveset defs - reads every *.moveset.json under dir 
+  static void loadMovesetDefs(const std::string& dir = "anim");
   static const MovesetDef* getMovesetDef(const std::string& movesetId);
 
   // Parse a .mat.json at relativePath. returns nullptr if the file is absent or malformed

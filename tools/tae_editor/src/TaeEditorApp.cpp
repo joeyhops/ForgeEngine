@@ -21,6 +21,7 @@
 #include <filesystem>
 #include <fstream>
 #include <algorithm>
+#include <cmath>
 
 namespace fs = std::filesystem;
 
@@ -159,15 +160,12 @@ void TaeEditorApp::loadModel(const std::string& charPath) {
 }
 
 void TaeEditorApp::loadClipFromPath(const std::string& clipPath,
-                                    const std::string& overrideKey)
+                                    const std::string& taeKey)
 {
   if (m_skeleton.empty()) {
     LOG_ERROR("[TaeEditor] loadClipFromPath: no model loaded — call loadModel() first");
     return;
   }
- 
-  fs::path clipFs(clipPath);
-  std::string taeKey = overrideKey.empty() ? clipFs.stem().string() : overrideKey;
  
   auto clip = forge::AssetManager::loadAnimationClip(clipPath, "", taeKey);
   if (!clip) {
@@ -196,7 +194,7 @@ void TaeEditorApp::loadClipFromPath(const std::string& clipPath,
  
   m_clip         = clip;
   m_clipPath     = clipPath;
-  m_sidecarPath  = toSidecarPath(clipPath);
+  m_sidecarPath  = forge::AssetManager::taeSidecarPath(clipPath, taeKey);
  
   m_animator.setPreviewClip(m_clip, false);
  
@@ -241,8 +239,9 @@ void TaeEditorApp::loadMovesetAction(const std::string& charPath,
   if (m_charPath != charPath)
     loadModel(charPath);
  
-  const std::string& clipPath = clipIt->second;
-  auto clip = forge::AssetManager::loadAnimationClip(clipPath, "", actionKey);
+  const std::string& clipPath = clipIt->second.path;
+  const std::string& taeKey = clipIt->second.tae;
+  auto clip = forge::AssetManager::loadAnimationClip(clipPath, "", taeKey);
   if (!clip) {
     LOG_ERROR("[TaeEditor] Failed to load clip '{}' for action '{}'", clipPath, actionKey);
     return;
@@ -251,10 +250,7 @@ void TaeEditorApp::loadMovesetAction(const std::string& charPath,
   m_clip     = clip;
   m_clipPath = clipPath;
  
-  // Sidecar named after the action key, not the file stem
-  fs::path clipFs(clipPath);
-  m_sidecarPath = (clipFs.parent_path() / "tae" / (actionKey + ".tae.json"))
-                  .generic_string();
+  m_sidecarPath = forge::AssetManager::taeSidecarPath(clipPath, taeKey);
  
   m_activeMovesetId = movesetId;
   m_activeActionKey = actionKey;
@@ -288,11 +284,11 @@ void TaeEditorApp::loadMovesetForEditing(const std::string& movesetId) {
   }
  
   m_editableMovesetId         = movesetId;
-  m_editableMovesetOutputPath = "";   // User must supply a save path explicitly
+  m_editableMovesetOutputPath = def->manifestPath;
   m_editableMoveset.clear();
  
-  for (const auto& [key, path] : def->clips)
-    m_editableMoveset.push_back({ key, path });
+  for (const auto& [key, clip] : def->clips)
+    m_editableMoveset.push_back({ key, clip.path, clip.tae });
  
   std::sort(m_editableMoveset.begin(), m_editableMoveset.end(),
             [](const MovesetEntry& a, const MovesetEntry& b) {
@@ -311,12 +307,13 @@ void TaeEditorApp::addEntryToMoveset(const std::string& actionKey,
   for (auto& entry : m_editableMoveset) {
     if (entry.actionKey == actionKey) {
       entry.clipPath         = clipPath;
+      entry.tae.clear();     // a variant belongs to the old clip
       m_editableMovesetDirty = true;
       LOG_INFO("[TaeEditor] Updated moveset entry '{}' → {}", actionKey, clipPath);
       return;
     }
   }
-  m_editableMoveset.push_back({ actionKey, clipPath });
+  m_editableMoveset.push_back({ actionKey, clipPath, "" });
   m_editableMovesetDirty = true;
   LOG_INFO("[TaeEditor] Added moveset entry '{}' → {}", actionKey, clipPath);
 }
@@ -333,13 +330,6 @@ void TaeEditorApp::renameEntryKey(int idx, const std::string& newKey) {
   m_editableMovesetDirty           = true;
 }
  
-static std::string toRelativePath(const std::string& path) {
-  const std::string& root = forge::AssetManager::getAssetRoot();
-  if (!root.empty() && path.rfind(root, 0) == 0)
-    return path.substr(root.size());
-  return path;
-}
-
 void TaeEditorApp::saveMovesetToJson(const std::string& outputPath) {
   if (m_editableMovesetId.empty()) {
     LOG_ERROR("[TaeEditor] saveMovesetToJson: no moveset loaded for editing");
@@ -352,11 +342,16 @@ void TaeEditorApp::saveMovesetToJson(const std::string& outputPath) {
     return;
   }
  
-  nlohmann::json j;
-  j["id"]    = m_editableMovesetId;
-  j["clips"] = nlohmann::json::object();
-  for (const auto& entry : m_editableMoveset)
-    j["clips"][entry.actionKey] = toRelativePath(entry.clipPath);
+  nlohmann::ordered_json j; // keeps the header on top
+  j["type"]    = "moveset";
+  j["id"]      = m_editableMovesetId;
+  j["version"] = 1;
+  j["clips"]   = nlohmann::ordered_json::object();
+  for (const auto& entry : m_editableMoveset) {
+    auto& c = j["clips"][entry.actionKey];
+    c["clip"] = forge::AssetManager::toAssetPath(entry.clipPath);
+    if (!entry.tae.empty()) c["tae"] = entry.tae;
+  }
  
   std::string absPath = forge::AssetManager::resolvePath(savePath);
   fs::create_directories(fs::path(absPath).parent_path());
@@ -387,11 +382,9 @@ void TaeEditorApp::loadWeapon(const std::string& weaponId) {
   }
 
   m_weaponDef = def;
-  m_weaponModel = forge::ModelData{};
+  m_weaponModel = forge::AssetManager::loadWeaponModel(*def);
 
-  if (!def->meshPath.empty())
-    m_weaponModel = forge::AssetManager::loadModel(def->meshPath);
-  else
+  if (def->meshPath.empty())
     LOG_WARN("[TaeEditor] Weapon '{}' has no meshPath - transform will be visible via skeleton only",
              weaponId);
 
@@ -455,64 +448,52 @@ void TaeEditorApp::resetWeaponOffset() {
   decomposeOffset(m_weaponDef->meshOffset);
 }
 
+// 0.039000000804662704 -> 0.039. Goes through double, or the noise comes straight back
+static double rounded(float v, double steps) {
+  return std::round(static_cast<double>(v) * steps) / steps;
+}
+
 void TaeEditorApp::saveWeaponOffset() {
   if (!m_weaponDef) return;
 
-  const std::string jsonPath = forge::AssetManager::resolvePath("data/weapons.json");
+  const std::string id = m_weaponDef->id;
+  const std::string path = forge::AssetManager::resolvePath(m_weaponDef->manifestPath);
 
-  nlohmann::json j;
-  {
-    std::ifstream in(jsonPath);
+  nlohmann::ordered_json j; // keeps the file's key order
+  try {
+    std::ifstream in(path);
     if (!in.is_open()) {
-      LOG_ERROR("[TaeEditor] saveWeaponOffset: cannot open: '{}'", jsonPath);
+      LOG_ERROR("[TaeEditor] saveWeaponOffset: cannot open '{}'", path);
       return;
     }
-    try { in >> j; }
-    catch (const nlohmann::json::exception& e) {
-      LOG_ERROR("[TaeEditor] saveWeaponOffset: JSON parse error: {}", e.what());
-      return;
-    }
-  }
-
-  const std::string targetId = m_weaponDef->id;
-  bool found = false;
-  for (auto& w : j.at("weapons")) {
-    if (w.at("id").get<std::string>() != targetId) continue;
-
-    w["meshOffset"]["pos"] = { m_offsetEdit.pos.x, 
-                               m_offsetEdit.pos.y,
-                               m_offsetEdit.pos.z };
-    w["meshOffset"]["rot"] = { m_offsetEdit.euler.x, 
-                               m_offsetEdit.euler.y,
-                               m_offsetEdit.euler.z };
-    w["meshOffset"]["scale"] = { m_offsetEdit.scale.x, 
-                               m_offsetEdit.scale.y,
-                               m_offsetEdit.scale.z };
-
-    found = true;
-    break;
-  }
-
-  if (!found) {
-    LOG_ERROR("[TaeEditor] saveWeaponOffset: '{}' not found in weapons array", targetId);
+    in >> j;
+  } catch (const nlohmann::json::exception& e) {
+    LOG_ERROR("[TaeEditor] saveWeaponOffset: JSON parse error in '{}': {}", path, e.what());
     return;
   }
 
+  auto vec = [](const glm::vec3& v, double steps) {
+    return nlohmann::ordered_json::array({ rounded(v.x, steps), rounded(v.y, steps), rounded(v.z, steps) });
+  };
+  j["meshOffset"]["pos"] = vec(m_offsetEdit.pos, 10000.0);     // 0.1 mm
+  j["meshOffset"]["rot"] = vec(m_offsetEdit.euler, 100.0);     // 0.01 degrees
+  j["meshOffset"]["scale"] = vec(m_offsetEdit.scale, 10000.0);
+
   {
-    std::ofstream out(jsonPath);
-    if (!out.is_open()) {
-      LOG_ERROR("[TaeEditor] saveWeaponOffset: cannot write to '{}'", jsonPath);
+    std::ofstream out(path);
+    if (out.is_open()) out << j.dump(2) << '\n';
+    out.close(); // flushes; a full disk only shows up here
+    if (!out) {
+      LOG_ERROR("[TaeEditor] saveWeaponOffset: cannot write to '{}'", path);
       return;
     }
-    out << j.dump(2);
   }
 
-  forge::AssetManager::loadWeaponDefs("data/weapons.json");
-  m_weaponDef = forge::AssetManager::getWeaponDef(targetId);
-
+  forge::AssetManager::loadWeaponDefs();
+  m_weaponDef = forge::AssetManager::getWeaponDef(id);
   m_offsetEdit.dirty = false;
 
-  LOG_INFO("[TaeEditor] Saved meshOffset for '{}' -> weapons.json", targetId);
+  LOG_INFO("[TaeEditor] Saved meshOffset for '{}' to '{}'", id, path);
 }
 
 // ---------------------------------------------------------------------------
@@ -543,25 +524,19 @@ void TaeEditorApp::saveToSidecar() {
   forge::TAESerialization::save(absPath, *m_clip);
 }
  
-std::string TaeEditorApp::toSidecarPath(const std::string& clipRelPath) const {
-  fs::path p(clipRelPath);
-  fs::path sidecar = p.parent_path() / "tae" / (p.stem().string() + ".tae.json");
-  return sidecar.generic_string();
-}
- 
 // ---------------------------------------------------------------------------
 // Payload validation
 // ---------------------------------------------------------------------------
  
 void TaeEditorApp::loadPayloadValidationData() {
-  forge::AssetManager::loadWeaponDefs("data/weapons.json");
-  forge::AssetManager::loadMovesetDefs("data/movesets.json");
+  forge::AssetManager::loadWeaponDefs();
+  forge::AssetManager::loadMovesetDefs();
  
   for (const auto& [id, def] : forge::AssetManager::getAllWeaponDefs())
     m_knownBones.push_back(def.boneAttach);
  
   for (const auto& [id, def] : forge::AssetManager::getAllMovesetDefs())
-    for (const auto& [key, path] : def.clips)
+    for (const auto& [key, clip] : def.clips)
       m_knownComboKeys.push_back(key);
  
   std::sort(m_knownBones.begin(), m_knownBones.end());

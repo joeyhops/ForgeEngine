@@ -1,5 +1,5 @@
 {
-  "clip": "slash",
+  "clip": "models/characters/anim/ybot_slash.glb",
   "rootBone": "",
   "extractRootY": false,
   "events": [

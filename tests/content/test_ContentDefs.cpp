@@ -7,6 +7,6 @@ using namespace forge::test;
 
 TEST_CASE("Content: weapon and moveset definitions resolve (against baseline)",
           "[content][defs]") {
-  REQUIRE_FALSE(findAssetFiles("data/movesets", ".json", false).empty());
+  REQUIRE_FALSE(findAssetFiles("weapons", ".weapon.json", true).empty());
   checkBaseline("defs.txt", lintDefs());
 }

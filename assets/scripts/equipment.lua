@@ -19,7 +19,7 @@ end
 
 -- Fired when the player equips a weapon.
 -- slot: EquipSlot.RIGHT or EquipSlot.LEFT (integer)
--- weaponId: string matching a WeaponDef id from weapons.json
+-- weaponId: string matching a WeaponDef id (its folder under assets/weapons) 
 function onPlayerEquip(slot, weaponId)
   equipped.player[slotName(slot)] = weaponId
   Log.info(string.format("[Equipment] Player equipped '%s' in slot %d", weaponId, slot))

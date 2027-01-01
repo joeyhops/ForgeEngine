@@ -78,8 +78,7 @@ void EnemyEntity::setup(forge::PhysicsWorld& physics,
   equipment->onEquip = [this, &lua](EquipmentComponent::Slot slot, const WeaponDef* def) {
     if (slot == EquipmentComponent::RIGHT_HAND) {
       this->combat->setWeapon(def);
-      if (!def->meshPath.empty())
-        weaponModel = AssetManager::loadModel(def->meshPath);
+      weaponModel = AssetManager::loadWeaponModel(*def);
       lua.callFunction("onEnemyEquip", static_cast<int>(slot), def->id);
     }
   };

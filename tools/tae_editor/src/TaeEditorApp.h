@@ -56,6 +56,7 @@ public:
   struct MovesetEntry {
     std::string actionKey;
     std::string clipPath;
+    std::string tae; // sidecar name when it isn't the clip's, see MovesetClip
   };
 
   struct WeaponOffsetEdit {
@@ -73,7 +74,7 @@ public:
   bool isEditableMovesetDirty() const { return m_editableMovesetDirty; }
 
   void loadModel(const std::string& charPath);
-  void loadClipFromPath(const std::string& clipPath, const std::string& overrideKey = "");
+  void loadClipFromPath(const std::string& clipPath, const std::string& taeKey = "");
 
   void loadClipAndSkeleton(const std::string& charPath,
                            const std::string& clipPath);
@@ -100,7 +101,6 @@ public:
 
   void setScrubTime(float t);
 
-  std::string toSidecarPath(const std::string& clipRelPath) const;
   void saveToSidecar();
 
 protected:

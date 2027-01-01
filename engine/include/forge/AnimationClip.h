@@ -64,6 +64,8 @@ struct AnimEvent {
 class AnimationClip {
 public:
   std::string name;
+  std::string sourcePath; // asset path of the file it was loaded from
+
   float duration = 0.0f; // Total length of clip in seconds
   float ticksPerSec = 60.0f; // Source FPS (est. for now)
   bool looping = true;

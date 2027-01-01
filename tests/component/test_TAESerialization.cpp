@@ -220,3 +220,13 @@ TEST_CASE("TAESerialization save replaces the file and leaves no temp file behin
   CHECK_FALSE(std::filesystem::exists(path + ".tmp"));
   CHECK_FALSE(TAESerialization::save(dir.file("missing_dir/x.tae.json"), clipWith({})));
 }
+
+TEST_CASE("TAESerialization writes the clip's asset path into the clip field",
+          "[component][tae][io]") {
+  AnimationClip clip = clipWith({});
+  clip.name = "Unreal Take";
+  clip.sourcePath = "anim/test/slash.glb";
+  TempDir dir;
+  REQUIRE(TAESerialization::save(dir.file("slash.tae.json"), clip));
+  CHECK(nlohmann::json::parse(dir.read("slash.tae.json")).at("clip") == "anim/test/slash.glb");
+}

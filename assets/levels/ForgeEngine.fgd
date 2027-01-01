@@ -94,7 +94,7 @@ Orient with 'angle' so the gate face points toward the approach direction."
 Press E while inside the trigger radius to pick up.
 Use respawns=1 for rare weapons that should not be permanently collected."
 [
-  weaponId(string)    : "WeaponDef ID — must match an entry in assets/data/weapons.json" : ""
+  weaponId(string)    : "WeaponDef ID — a folder name under assets/weapons" : ""
   radius(float)       : "Pickup trigger radius in metres" : "1.0"
   respawns(choices)   : "Respawns at bonfire rest?" : 0 =
   [

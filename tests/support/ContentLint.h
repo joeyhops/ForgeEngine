@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -20,5 +21,12 @@ bool assetExists(const std::string& rel);
 std::vector<std::string> lintGraph(const std::string& rel);
 std::vector<std::string> lintTae(const std::string& rel);
 std::vector<std::string> lintDefs();
+
+// Every clip a graph or moveset loads, with the sidecar key it loads it with
+struct ClipRef { std::string path, clipName, taeKey; };
+std::vector<ClipRef> collectClipRefs();
+
+// Is the sidecar beside its clip, named after it, and pointing at it?
+std::vector<std::string> lintTaeOwner(const std::string& rel, const std::set<std::string>& usedSidecars);
 
 }
