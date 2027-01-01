@@ -76,6 +76,19 @@ jobs:
           sed -i "s/$OLD/$NEW/" "$VCPKG_OVERLAY_PORTS/kubazip/portfile.cmake"
           grep -q "$NEW" "$VCPKG_OVERLAY_PORTS/kubazip/portfile.cmake"
 
+      # Upstream deleted the 3.25 tag on 2026-12-31. Fetch the same source by commit
+      - name: Patch bullet3 source
+        env:
+          COMMIT: 2c204c49e56ed15ec5fcfa71d199ab6d6570b3f5
+          OLD: 7086e5fcf69635801bb311261173cb8d173b712ca1bd78be03df48fad884674e85512861190e45a1a62d5627aaad65cde08c175c44a3be9afa410d3dfd5358d4
+          NEW: 97db1a0f5437620c18b9454ecdafc55a7e954e480dbf98029dfb41bce2c56e34c1b8d346a736f6f69d3b8ec09f9a2fff19a8a642fd7eb22e93515f72594977cc
+        run: |
+          PORT="$VCPKG_OVERLAY_PORTS/bullet3/portfile.cmake"
+          cp -r "$VCPKG_ROOT/ports/bullet3" "$VCPKG_OVERLAY_PORTS/"
+          sed -i "s/REF .*VERSION.*/REF $COMMIT/; s/$OLD/$NEW/" "$PORT"
+          grep -q "REF $COMMIT" "$PORT"
+          grep -q "$NEW" "$PORT"
+
 
       - name: Configure (vcpkg installs ci/vcpkg.json here)
         id: configure
@@ -88,7 +101,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: vcpkg-cache
-          key: vcpkg-${{ runner.os }}-clang21-${{ env.VCPKG_COMMIT }}-${{ hashFiles('ci/vcpkg.json') }}
+          key: vcpkg-${{ runner.os }}-clang21-v2-${{ env.VCPKG_COMMIT }}-${{ hashFiles('ci/vcpkg.json') }}
 
       - name: Build
         run: cmake --build --preset ci-linux
