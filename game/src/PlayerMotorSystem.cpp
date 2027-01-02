@@ -63,6 +63,7 @@ void PlayerMotorSystem::readAnimEvents(const std::string& state) {
     motion.prevAnimState = state;
     m_player.releaseAnimLatches();
     motion.events = {}; // so a window open on both sides of the change opens again
+    return;
   }
   motion.events.refresh(sampled);
 

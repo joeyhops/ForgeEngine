@@ -91,6 +91,8 @@ public:
   // incoming Hit. Ignored during i-frames
   void applyHit(const HitEvent& hit);
 
+  float damageAfterGuard(const HitEvent& hit) const;
+
   // Guards
   bool tryGuard();
   void releaseGuard();

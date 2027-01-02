@@ -244,7 +244,7 @@ void CombatSystem::applyResolution(CombatComponent& attacker,
   EventBus::publish(EntityHitEvent{
     .attackerName = attacker.getName(),
     .defenderName = defender.getName(), 
-    .damage = appliedHit.damage,
+    .damage = defender.damageAfterGuard(appliedHit),
     .damageType = appliedHit.damageType,
     .hitPosition = defender.getWorldPos()
   });

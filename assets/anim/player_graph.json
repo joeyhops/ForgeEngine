@@ -12,7 +12,11 @@
                 { "name": "Dead",        "nodeIndex": 5 },
                 { "name": "Dodging",     "nodeIndex": 6 },
                 { "name": "Backstep",    "nodeIndex": 7 },
-                { "name": "HitReaction", "nodeIndex": 8 }
+                { "name": "HitReaction", "nodeIndex": 8 },
+                { "name": "GuardStart",  "nodeIndex": 29},
+                { "name": "GuardLoop",   "nodeIndex": 30},
+                { "name": "GuardHit",    "nodeIndex": 31},
+                { "name": "GuardEnd",    "nodeIndex": 32}
             ],
             "transitions": [
                 {
@@ -67,6 +71,91 @@
                     "fromState": "Dead", "toState": "Locomotion",
                     "blendTime": 0.5, "requireAll": true,
                     "conditions": [ { "type": "BoolFalse", "param": "isDead" } ]
+                },
+                {
+                    "fromState": "Locomotion", "toState": "GuardStart",
+                    "blendTime": 0.1, "requireAll": true,
+                    "conditions": [ { "type": "BoolTrue", "param": "isGuarding" } ]
+                },
+                {
+                    "fromState": "GuardStart", "toState": "GuardHit",
+                    "blendTime": 0.05, "requireAll": true,
+                    "conditions": [ { "type": "TriggerConsumed", "param": "guardHit" } ]
+                },
+                {
+                    "fromState": "GuardStart", "toState": "Dodging",
+                    "blendTime": 0.0, "requireAll": true,
+                    "conditions": [ { "type": "TriggerConsumed", "param": "dodge" } ]
+                },
+                {
+                    "fromState": "GuardStart", "toState": "Backstep",
+                    "blendTime": 0.0, "requireAll": true,
+                    "conditions": [ { "type": "TriggerConsumed", "param": "backstep" } ]
+                },
+                {
+                    "fromState": "GuardStart", "toState": "Locomotion",
+                    "blendTime": 0.2, "requireAll": true,
+                    "conditions": [ { "type": "BoolFalse", "param": "isGuarding" } ]
+                },
+                {
+                    "fromState": "GuardStart", "toState": "GuardLoop",
+                    "blendTime": 0.0, "requireAll": true,
+                    "conditions": [ { "type": "SourceNodeFinished", "param": "" } ]
+                },
+                {
+                    "fromState": "GuardLoop", "toState": "GuardHit",
+                    "blendTime": 0.05, "requireAll": true,
+                    "conditions": [ { "type": "TriggerConsumed", "param": "guardHit" } ]
+                },
+                {
+                    "fromState": "GuardLoop", "toState": "Dodging",
+                    "blendTime": 0.0, "requireAll": true,
+                    "conditions": [ { "type": "TriggerConsumed", "param": "dodge" } ]
+                },
+                {
+                    "fromState": "GuardLoop", "toState": "Backstep",
+                    "blendTime": 0.0, "requireAll": true,
+                    "conditions": [ { "type": "TriggerConsumed", "param": "backstep" } ]
+                },
+                {
+                    "fromState": "GuardLoop", "toState": "GuardEnd",
+                    "blendTime": 0.1, "requireAll": true,
+                    "conditions": [ { "type": "BoolFalse", "param": "isGuarding" } ]
+                },
+                {
+                    "fromState": "GuardHit", "toState": "GuardLoop",
+                    "blendTime": 0.0, "requireAll": true,
+                    "conditions": [ { "type": "SourceNodeFinished", "param": "" }, { "type": "BoolTrue", "param": "isGuarding" } ]
+                },
+                {
+                    "fromState": "GuardHit", "toState": "GuardEnd",
+                    "blendTime": 0.0, "requireAll": true,
+                    "conditions": [ { "type": "SourceNodeFinished", "param": "" }, { "type": "BoolFalse", "param": "isGuarding" } ]
+                },
+                {
+                    "fromState": "GuardEnd", "toState": "Attacking",
+                    "blendTime": 0.1, "requireAll": false,
+                    "conditions": [ { "type": "TriggerConsumed", "param": "attackR1" }, { "type": "TriggerConsumed", "param": "attackR2" } ]
+                },
+                {
+                    "fromState": "GuardEnd", "toState": "Dodging",
+                    "blendTime": 0.0, "requireAll": true,
+                    "conditions": [ { "type": "TriggerConsumed", "param": "dodge" } ]
+                },
+                {
+                    "fromState": "GuardEnd", "toState": "Backstep",
+                    "blendTime": 0.0, "requireAll": true,
+                    "conditions": [ { "type": "TriggerConsumed", "param": "backstep" } ]
+                },
+                {
+                    "fromState": "GuardEnd", "toState": "GuardStart",
+                    "blendTime": 0.1, "requireAll": true,
+                    "conditions": [ { "type": "BoolTrue", "param": "isGuarding" } ]
+                },
+                {
+                    "fromState": "GuardEnd", "toState": "Locomotion",
+                    "blendTime": 0.25, "requireAll": true,
+                    "conditions": [ { "type": "SourceNodeFinished", "param": "" } ]
                 }
             ]
         },
@@ -398,6 +487,50 @@
             "actionKey": "roll_fl",
             "ownerName": "player",
             "loop": false
-        }
+        },
+
+        {
+            "index": 29,
+            "type": "ClipNode::Definition",
+            "clipFile": "anim/manny/block/AS_DGS_Block_Start.glb",
+            "clipName": "guard_start",
+            "taeKey": "",
+            "actionKey": "guard_start",
+            "ownerName": "player",
+            "loop": false
+        },
+
+        {
+            "index": 30,
+            "type": "ClipNode::Definition",
+            "clipFile": "anim/manny/block/AS_DGS_Block_Loop.glb",
+            "clipName": "guard_loop",
+            "taeKey": "",
+            "actionKey": "guard_loop",
+            "ownerName": "player",
+            "loop": true
+        },
+
+        {
+            "index": 31,
+            "type": "ClipNode::Definition",
+            "clipFile": "anim/manny/block/AS_DGS_Block_Hit.glb",
+            "clipName": "guard_hit",
+            "taeKey": "",
+            "actionKey": "guard_hit",
+            "ownerName": "player",
+            "loop": false
+        },
+
+        {
+            "index": 32,
+            "type": "ClipNode::Definition",
+            "clipFile": "anim/manny/block/AS_DGS_Block_End.glb",
+            "clipName": "guard_end",
+            "taeKey": "",
+            "actionKey": "guard_end",
+            "ownerName": "player",
+            "loop": false
+         }
     ]
 }

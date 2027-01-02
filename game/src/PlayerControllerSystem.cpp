@@ -46,9 +46,12 @@ void PlayerControllerSystem::UpdateSystem(forge::UpdateStage, float dt) {
 
   // Swinging, staggered or guard broken: no steering, no turning, no dodge. A dodge
   // pressed in the last moments stays in the buffer until the player is free again
+  const std::string anim = m_player.animator->getCurrentStateName();
   const bool committed = m_player.inputLocked || m_player.combat->isAttacking()
-                      || m_player.combat->isVulnerable();
-  if (committed) move = glm::vec3(0.0f);
+    || m_player.combat->isVulnerable() || anim == "GuardHit";
+
+  const bool rooted = committed || anim.starts_with("Guard");
+  if (rooted) move = glm::vec3(0.0f);
 
   if (!committed && m_deps.buffer.consume(InputAction::Dodge))
     tryDodge(toTarget, strafeRight);

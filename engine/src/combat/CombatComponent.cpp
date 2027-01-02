@@ -104,19 +104,28 @@ void CombatComponent::setupFSM() {
 
   // Guarding - blocking incoming hits
   m_fsm.addState(CombatState::Guarding, {
-    .onEnter = [this]{ LOG_TRACE("[Combat] {} -> Guarding", m_ownerName); },
+    .onEnter = [this]{
+      if (m_paramTable) m_paramTable->setBool("isGuarding", true);
+      LOG_TRACE("[Combat] {} -> Guarding", m_ownerName);
+    },
     .onUpdate = [this](float dt){
       // Drain stamina while guarding
       if (!consumeStamina(15.0f * dt))
         m_fsm.transition(CombatState::GuardBroken);
     },
-    .onExit = nullptr
+    .onExit = [this]{
+      if (m_paramTable) m_paramTable->setBool("isGuarding", false);
+    }
   });
 
   // GuardBroken - stamina depleted while guarding
   m_fsm.addState(CombatState::GuardBroken, {
     .onEnter = [this]{
       m_staggerTimer = 1.5f; // Longer stagger than normal
+      if (m_paramTable) {
+        m_paramTable->clearTriggers();
+        m_paramTable->setTrigger("hitReaction");
+      }
       LOG_WARN("[Combat] {} Guard Broken!", m_ownerName);
     },
     .onUpdate = [this](float dt){
@@ -317,21 +326,35 @@ void CombatComponent::applyHit(const HitEvent& hit) {
   resolveDamage(hit);
 }
 
+float CombatComponent::damageAfterGuard(const HitEvent& hit) const {
+  constexpr float k_guardChip = 0.1f;
+  return (isGuarding() && !hit.ignoresGuard) ? hit.damage * k_guardChip : hit.damage;
+}
+
 void CombatComponent::resolveDamage(const HitEvent& hit) {
   if (!isAlive()) return;
 
   // Guarding - reduce damage, costs stamina
   if (isGuarding() && !hit.ignoresGuard) {
-    float guardedDamage = hit.damage * 0.1f; // Block 90% of damage
+    float guardedDamage = damageAfterGuard(hit); // Block 90% of damage
     m_hp = std::max(0.0f, m_hp - guardedDamage);
     LOG_INFO("[Combat] {} blocked! ({:.0f} damage taken)", m_ownerName, guardedDamage);
-    if (onHit) onHit(hit);
+    if (onHit) {
+      HitEvent taken = hit;
+      taken.damage = guardedDamage;
+      onHit(taken);
+    }
     if (m_hp <= 0.0f) {
       m_fsm.transition(CombatState::Dead);
       return;
     }
-    if (!consumeStamina(hit.damage * 0.5f))
+    if (!consumeStamina(hit.damage * 0.5f)) {
       m_fsm.transition(CombatState::GuardBroken);
+      return;
+    }
+    const std::string anim = m_animator ? m_animator->getCurrentStateName() : std::string{};
+    if (m_paramTable && (anim == "GuardStart" || anim == "GuardLoop"))
+      m_paramTable->setTrigger("guardHit");
     return;
   }
 

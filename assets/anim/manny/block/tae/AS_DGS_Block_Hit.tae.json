@@ -1,0 +1,13 @@
+{
+  "clip": "anim/manny/block/AS_DGS_Block_Hit.glb",
+  "events": [
+    {
+      "endTime": 0.2,
+      "payload": "1.0;xz",
+      "startTime": 0.0,
+      "type": "RootMotionBegin"
+    }
+  ],
+  "extractRootY": false,
+  "rootBone": "root"
+}
